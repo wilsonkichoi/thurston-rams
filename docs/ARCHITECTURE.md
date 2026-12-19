@@ -47,6 +47,7 @@ flowchart LR
 | Private storage | Photos, player bios, invite list, team notes. No public address. | R2 bucket `rams-photos` |
 | Team helper | Chatbot that answers from the schedule, a rules digest and team notes | `src/chat.js`, `src/rules.js`, Workers AI |
 | Roster | Names and grades, plus an optional email address per player for her own sign-in (sent to coaches only). Edited by the coach on the site. Only sent to signed-in, invited members. | R2 `team/roster.json` |
+| Game | Rams Drive, a flag football game on the league's field and rules, with the roster's players and a leaderboard. Runs in the browser; its code is only sent to signed-in, invited members. | `public/play.html`, `public/game/`, `src/game.js`, scores in R2 `game/scores.json` |
 | Deploy | Every push to `main` publishes the site | `.github/workflows/deploy.yml` |
 
 ## Signing in

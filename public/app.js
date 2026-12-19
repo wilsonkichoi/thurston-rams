@@ -206,6 +206,8 @@ const drawAccount=()=>{
   $('foot-note').textContent=ME.signedIn?`Signed in as ${ME.email}. The squad and photos are for team families only.`:'The schedule is open to everyone. The squad and photos are for team families, after sign-in.';
   $('admin').hidden=!ME.admin;$('nav-coach').hidden=!ME.admin;
   $('guests').hidden=$('nav-guests').hidden=!hasGuests();
+  // The game (play.html) is for everyone who is invited.
+  $('nav-play').hidden=$('play-teaser').hidden=!ME.member;
 };
 const start=async()=>{
   try{ME={...ME,...await api('/api/me')}}catch{}
@@ -215,6 +217,8 @@ const start=async()=>{
   if(hasGuests())loadGuests();
   drawSquad();drawAlbum();route();
   initChat();
+  // Sent here from the game page to sign in: open the dialog, or go straight back if already in.
+  if(location.hash==='#play-signin'){if(ME.member)location.replace('/play');else if(!ME.signedIn&&ME.loginReady)openSignin()}
 };
 
 // ---- Sign in: email address, then the code we email. No passwords. ----
@@ -249,7 +253,7 @@ $('signin-code-form').onsubmit=async e=>{e.preventDefault();if(signinBusy)return
   signinBusy=true;say('signin-status','Checking…');
   const d=await authPost('/auth/verify',{code:$('signin-code').value}).catch(()=>({error:'No connection. Please try again.'}));
   signinBusy=false;
-  if(d.signedIn){say('signin-status','You\'re in!');location.reload();return}
+  if(d.signedIn){say('signin-status','You\'re in!');if(location.hash==='#play-signin')location.replace('/play');else location.reload();return}
   if(d.again){$('signin-code').value='';signinStep('code',d.message);return}
   if(d.restart){signinStep('email',d.error);return}
   say('signin-status',d.error||'');$('signin-code').select();

@@ -1,0 +1,538 @@
+// The flag football game: its rules and play engine (public/game/engine.js), who may load it,
+// and the leaderboard (src/game.js). Run through test/site.test.mjs, or on its own:
+//   node --test test/game.test.mjs
+import { test, before } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import worker from "../src/index.js";
+import { checkResult } from "../src/game.js";
+import * as E from "../public/game/engine.js";
+import { sharedCognito, makeEnv, browser, SAMPLE_ROSTER } from "./helpers.mjs";
+
+let cognito;
+before(async () => { cognito = await sharedCognito(); });
+
+const NO_MOVES = () => ({ fire: 0, pump: 0, turbo: 0, dash: 0, freeze: 0, read: 0 });
+const IDX = { C: 1, X: 2, Y: 3, Z: 4 };
+// Run the live play to its end. each(g) is called every step and can throw the ball or steer.
+const run = (g, each = () => {}) => { let n = 0; while (g.mode === "live" && n++ < 4000) { each(g); E.tick(g, E.STEP); } assert.notEqual(g.mode, "live", "the play ends"); };
+// One offensive play with the defense set by hand and no special moves from the other team.
+function onePlay({ seed = 5, look = { press: false, shade: 0 }, deep = true, rush = true, routes = {}, target = "X", at = 1, moves = false } = {}) {
+  const g = E.createGame({ auto: false, seed });
+  if (!moves) g.specials.them = NO_MOVES();
+  E.setDefense(g, { deep, rush, rushX: 18, looks: [look, look, look] });
+  for (const r of E.RECEIVERS) E.setRoute(g, r, routes[r] || (r === "C" ? "hitch" : "go"));
+  return { g, go: (each) => { E.snap(g); let thrown = false; run(g, (g) => { if (target && !thrown && g.play.t >= at) thrown = E.throwTo(g, IDX[target]); each && each(g); }); return g; } };
+}
+
+// A simple player for whole games: reads the defense as the game teaches, throws on time, defends by chasing the ball.
+function playGame(seed, { smart = true, moves = true } = {}) {
+  const g = E.createGame({ auto: false, seed, roster: SAMPLE_ROSTER, qbId: SAMPLE_ROSTER[0].id }), R = E.rng(seed + 99);
+  const AT = { hitch: 1.0, slant: 0.9, out: 0.85, in: 1.5, go: 1.0, corner: 1.3, post: 1.0, drag: 1.2 };
+  let guard = 0;
+  while (g.mode !== "over") {
+    assert.ok(guard++ < 400, "the game ends");
+    if (g.mode === "xp") { E.chooseXp(g, 1 + (seed & 1)); continue; }
+    if (g.mode === "dead") { E.next(g); continue; }
+    const us = g.poss === "us";
+    let target = 1 + Math.floor(R() * 4), at = 0.8 + R() * 1.5;
+    if (us) {
+      for (const [k, role] of ["X", "Y", "Z"].entries()) {
+        const good = smart ? E.goodRoutes(g.play.call.looks[k], g.play.call.deep) : E.ROUTE_IDS;
+        E.setRoute(g, role, good[Math.floor(R() * good.length)]);
+      }
+      if (smart) { target = 2 + Math.floor(R() * 3); at = AT[g.routes[["C", "X", "Y", "Z"][target - 1]]]; }
+      if (moves && R() < 0.3) E.useSpecial(g, "fire");
+    } else { E.setRole(g, R() < 0.5 ? "safety" : "rush"); if (moves && R() < 0.3) E.useSpecial(g, "read"); }
+    E.snap(g);
+    run(g, (g) => {
+      const P = g.play;
+      if (us) { if (P.phase === "pocket" && P.t >= at) E.throwTo(g, target); if (moves && P.phase === "run") E.useSpecial(g, "turbo"); if (moves && P.t > 0.5) E.useSpecial(g, "pump"); }
+      else {
+        g.input.move = P.phase === "air" ? { ...P.ball.to } : P.phase === "run" ? { x: P.carrier.x, y: P.carrier.y } : g.role === "rush" ? { x: P.off[0].x, y: P.off[0].y } : null;
+        if (moves && P.t > 0.4) { E.useSpecial(g, "freeze"); if (P.phase === "run") E.useSpecial(g, "dash"); }
+      }
+    });
+  }
+  return g;
+}
+
+test("the field and the numbers are NFL FLAG 5 on 5 as the league plays it", () => {
+  // 30 by 70 yards with two 10-yard end zones, so 50 yards of field and midfield at its 25.
+  assert.deepEqual([E.FIELD.W, E.FIELD.L, E.FIELD.OWN_GOAL, E.FIELD.L - E.FIELD.GOAL], [30, 70, 10, 10]);
+  assert.equal(E.FIELD.MID, (E.FIELD.OWN_GOAL + E.FIELD.GOAL) / 2);
+  assert.equal(E.FIELD.START - E.FIELD.OWN_GOAL, 5, "a drive starts on the offense's own 5");
+  assert.deepEqual([E.RULES.RUSH, E.RULES.CLOCK, E.RULES.NO_RUN], [7, 7, 5]);
+  assert.deepEqual([E.downsIn("mid"), E.downsIn("goal")], [4, 3]);
+  assert.equal(E.spotName(15), "own 5");
+  assert.equal(E.spotName(35), "midfield");
+  assert.equal(E.spotName(52), "their 8");
+  assert.deepEqual([29, 30, 34, 35, 54, 55, 59].map(E.inNoRunZone), [false, true, true, false, false, true, true]);
+  const g = E.createGame({ auto: false, seed: 3 });
+  assert.equal(g.play.off.length + g.play.def.length, 10, "5 on 5");
+  const rusher = g.play.def.find((d) => d.role === "R");
+  assert.equal(rusher.y - g.play.los, 7, "the rusher lines up 7 yards from the line of scrimmage");
+});
+
+test("downs: four to cross midfield, then three plays to score", () => {
+  let d = E.newDrive();
+  assert.deepEqual(d, { los: 15, down: 1, phase: "mid" });
+  d = E.afterPlay(d, "down", 21).drive;
+  assert.deepEqual(d, { los: 21, down: 2, phase: "mid" });
+  d = E.afterPlay(d, "down", 21).drive; // incomplete: the down is used, the ball stays
+  d = E.afterPlay(d, "down", 30).drive;
+  assert.equal(d.down, 4);
+  assert.deepEqual(E.afterPlay(d, "down", 34), { end: "downs" }, "short of midfield on 4th down");
+  const over = E.afterPlay(d, "down", 37);
+  assert.deepEqual(over, { drive: { los: 37, down: 1, phase: "goal" }, first: true });
+  d = E.afterPlay(E.afterPlay(over.drive, "down", 45).drive, "down", 50).drive;
+  assert.deepEqual(d, { los: 50, down: 3, phase: "goal" });
+  assert.deepEqual(E.afterPlay(d, "down", 58), { end: "downs" }, "three plays after midfield, not four");
+  assert.deepEqual(E.afterPlay(d, "td"), { end: "td" });
+  assert.deepEqual(E.afterPlay(E.newDrive(), "int"), { end: "int" });
+  assert.deepEqual(E.afterPlay(E.newDrive(), "down", 9), { end: "safety" }, "dead in your own end zone");
+});
+
+test("every route stays on the field, from every spot", () => {
+  for (const los of [15, 34, 50, 55, 59]) for (const [x, side] of [[7, -1], [11.5, -1], [15, -1], [23, 1]]) for (const id of E.ROUTE_IDS) {
+    const pts = E.routePath(x, los, side, id);
+    for (const d of [0, 3, 8, 15, 30, 60]) {
+      const [px, py] = E.posOnPath(pts, d);
+      assert.ok(px >= 1 && px <= 29 && py >= los && py <= 69, `${id} from ${x},${los} at ${d}: ${px},${py}`);
+    }
+  }
+  assert.deepEqual(E.posOnPath([[0, 0], [0, 6], [0, 5]], 99), [0, 5], "a hitch stops and stays");
+  for (const id of E.CENTER_ROUTES) assert.ok(E.ROUTES[id]);
+});
+
+test("the coach's read is true: the routes it recommends get open, and the trap routes do not", () => {
+  const times = []; for (let t = 0.6; t <= 2.21; t += 0.1) times.push(t);
+  const sep = (role, id, look, deep, at) => onePlay({ look, deep, routes: { [role]: id }, target: role, at }).go().play.sep ?? 0;
+  for (const role of ["X", "Y", "Z"]) for (const deep of [true, false]) for (const press of [true, false]) for (const shade of [-1, 0, 1]) {
+    const look = { press, shade }, what = `${role} ${JSON.stringify(look)} deep ${deep}`;
+    const good = E.goodRoutes(look, deep);
+    assert.ok(good.length >= 2, what);
+    for (const id of good) {
+      const open = times.filter((t) => sep(role, id, look, deep, t) >= 2.4).length;
+      assert.ok(open >= 3, `${id} should be open for a while against ${what} (open at ${open} of ${times.length} throw times)`);
+    }
+    // Up close takes away the hitch; backed off takes away the go.
+    const trap = press ? "hitch" : "go";
+    assert.ok(!good.includes(trap));
+    for (const t of times.filter((t) => t >= 0.9)) assert.ok(sep(role, trap, look, deep, t) < 1.7, `${trap} should be covered against ${what} at ${t.toFixed(1)}`);
+  }
+});
+
+test("a pass: caught and flag pulled, the ball is spotted there and the next down starts", () => {
+  const { g, go } = onePlay({ look: { press: false, shade: 0 }, routes: { X: "hitch" }, target: "X", at: 1.0 });
+  go();
+  const r = g.result;
+  assert.equal(r.kind, "down");
+  assert.ok(r.yards >= 4 && r.yards < 20, `a hitch gains a few yards, got ${r.yards}`);
+  assert.match(r.title, /catches it · \+\d+ yards?/);
+  assert.deepEqual([g.stats.att, g.stats.comp, g.stats.yds], [1, 1, r.yards]);
+  assert.equal(g.drive.los, 15 + r.yards);
+  assert.equal(g.drive.down, r.first ? 1 : 2);
+  E.next(g);
+  assert.equal(g.mode, "call");
+  assert.equal(g.play.los, g.drive.los);
+});
+
+test("the quarterback has 7 seconds, and a rusher who gets there pulls her flag", () => {
+  const late = onePlay({ rush: false, target: null });
+  late.go();
+  assert.equal(late.g.result.kind, "clock");
+  assert.ok(Math.abs(late.g.play.t - 7) < 0.05, "dead at 7 seconds");
+  assert.deepEqual([late.g.drive.los, late.g.drive.down], [15, 2], "the down is used, the ball stays");
+
+  const sack = onePlay({ rush: true, target: null });
+  sack.go();
+  assert.equal(sack.g.result.kind, "sack");
+  assert.ok(sack.g.play.t > 2 && sack.g.play.t < 4, `the rusher needs about 3 seconds from 7 yards back, took ${sack.g.play.t.toFixed(1)}`);
+  assert.equal(sack.g.drive.los, 11, "spotted where the quarterback was");
+  assert.equal(sack.g.stats.sacked, 1);
+  // Sacked again from there, she is in her own end zone: a safety, 2 points for the defense.
+  E.next(sack.g); sack.g.specials.them = NO_MOVES(); E.setDefense(sack.g, { rush: true });
+  E.snap(sack.g); run(sack.g);
+  assert.equal(sack.g.result.end, "safety");
+  assert.deepEqual(sack.g.score, { us: 0, them: 2 });
+});
+
+test("throwing into coverage is incomplete or intercepted, never a big gain", () => {
+  const seen = { int: 0, incomplete: 0, down: 0, td: 0 };
+  for (let seed = 1; seed <= 60; seed++) {
+    const { g, go } = onePlay({ seed, look: { press: true, shade: 0 }, routes: { X: "hitch" }, target: "X", at: 1.3 });
+    go();
+    const kind = g.result.kind;
+    seen[kind]++;
+    if (kind === "incomplete") assert.match(g.result.tip, /defender was up close.*Try a/);
+    if (kind === "int") { assert.equal(g.result.end, "int"); assert.equal(g.stats.int, 1); E.next(g); assert.equal(g.poss, "them", "an interception hands the ball over"); }
+  }
+  assert.equal(seen.td, 0);
+  assert.ok(seen.int >= 8 && seen.incomplete >= 20 && seen.down <= 20, JSON.stringify(seen));
+});
+
+test("Auto QB throws by herself, and the routes you picked still decide the play", () => {
+  // Routes the coach's read recommends against this look, then routes that run straight into it.
+  const tally = (routes, look) => {
+    let done = 0, bad = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const g = E.createGame({ seed });
+      assert.equal(g.auto, true, "Auto QB is on unless you switch it off");
+      g.specials.them = NO_MOVES();
+      E.setDefense(g, { deep: true, rush: true, rushX: 18, looks: [look, look, look] });
+      for (const r of E.RECEIVERS) E.setRoute(g, r, routes[r]);
+      E.snap(g);
+      run(g); // nobody throws for her
+      assert.ok(g.play.target > 0, "she threw the ball herself");
+      assert.notEqual(g.result.kind, "clock", "she does not hold the ball for 7 seconds");
+      if (g.result.kind === "down" || g.result.kind === "td") done++;
+      if (g.result.kind === "int") bad++;
+    }
+    return { done, bad };
+  };
+  const good = tally({ C: "drag", X: "hitch", Y: "hitch", Z: "hitch" }, { press: false, shade: 0 });
+  const trap = tally({ C: "go", X: "hitch", Y: "hitch", Z: "hitch" }, { press: true, shade: 0 });
+  assert.ok(good.done >= 34, `short routes against a backed-off defense are caught: ${JSON.stringify(good)}`);
+  assert.ok(trap.done < good.done - 8, `the same routes against tight coverage are not: ${JSON.stringify(trap)}`);
+
+  // Your own throw still works with Auto QB on, and switching it off leaves every throw to you.
+  const g = E.createGame({ seed: 3 });
+  g.specials.them = NO_MOVES();
+  E.setDefense(g, { deep: true, rush: false, rushX: 18, looks: [{ press: true, shade: 0 }, { press: true, shade: 0 }, { press: true, shade: 0 }] });
+  for (const r of E.RECEIVERS) E.setRoute(g, r, "go");
+  E.snap(g);
+  run(g, (g) => { if (g.play.phase === "pocket" && g.play.t >= 0.3) E.throwTo(g, IDX.Z); });
+  assert.equal(g.play.target, IDX.Z);
+  const h = E.createGame({ seed: 3 });
+  E.setAuto(h, false);
+  h.specials.them = NO_MOVES();
+  E.setDefense(h, { deep: true, rush: false, rushX: 18, looks: [{ press: false, shade: 0 }, { press: false, shade: 0 }, { press: false, shade: 0 }] });
+  E.snap(h); run(h);
+  assert.equal(h.result.kind, "clock", "with Auto QB off, nobody throws for you");
+});
+
+test("you can drag the quarterback around behind the line, but never across it", () => {
+  const g = E.createGame({ auto: false, seed: 8 });
+  g.specials.them = NO_MOVES();
+  E.setDefense(g, { deep: true, rush: false, rushX: 18, looks: [{ press: false, shade: 0 }, { press: false, shade: 0 }, { press: false, shade: 0 }] });
+  E.snap(g);
+  const qb = g.play.off[0], los = g.play.los;
+  g.input.qb = { x: 26, y: los + 12 }; // a finger held far up the field, to the right
+  for (let n = 0; n < 150; n++) E.tick(g, E.STEP);
+  assert.ok(qb.x > 20, "she ran to the right");
+  assert.ok(qb.y <= los - 0.99, `she stops behind the line of scrimmage: ${qb.y} vs ${los}`);
+  g.input.qb = null;
+  const at = qb.x;
+  for (let n = 0; n < 30; n++) E.tick(g, E.STEP);
+  assert.ok(Math.abs(qb.x - at) < 0.05, "let go and she stands still");
+  assert.ok(E.throwTo(g, IDX.C), "and she can throw from where she is");
+});
+
+test("touchdown is 6, then one extra-point play: 1 point from the 5 or 2 from the 10", () => {
+  for (const points of [1, 2]) {
+    const g = E.createGame({ auto: false, seed: 11 });
+    g.specials.them = NO_MOVES();
+    g.drive = { los: 56, down: 1, phase: "goal" };
+    E.next(Object.assign(g, { mode: "dead", result: { end: null } })); // line up again from the 4
+    g.specials.them = NO_MOVES();
+    E.setDefense(g, { deep: false, rush: true, looks: [{ press: true, shade: 1 }, { press: true, shade: 1 }, { press: true, shade: 1 }] });
+    E.setRoute(g, "X", "slant"); E.snap(g);
+    run(g, (g) => { if (g.play.t >= 1.3) E.throwTo(g, IDX.X); });
+    assert.equal(g.result.end, "td", g.result.title);
+    assert.deepEqual(g.score, { us: 6, them: 0 });
+    assert.equal(g.stats.td, 1);
+    E.next(g);
+    assert.equal(g.mode, "xp");
+    E.chooseXp(g, points);
+    assert.deepEqual([g.drive.phase, E.FIELD.GOAL - g.drive.los], ["xp", points === 2 ? 10 : 5]);
+    E.snap(g); run(g); // no throw: sacked, no good
+    assert.equal(g.result.end, "xp");
+    assert.equal(g.result.good, false);
+    assert.equal(g.score.us, 6);
+    E.next(g);
+    assert.equal(g.poss, "them", "then the other team's drive");
+    assert.equal(g.drive.los, 15);
+  }
+});
+
+test("on defense you choose safety or rusher, and your defender goes where you point", () => {
+  const g = E.createGame({ auto: false, seed: 21 });
+  g.idx = 1; g.result = { end: "downs" }; g.mode = "dead"; g.idx = 0; E.next(g);
+  assert.equal(g.poss, "them");
+  const you = () => g.play.def.find((d) => d.human);
+  assert.equal(you().role, "S");
+  assert.equal(you().y - g.play.los, 14);
+  E.setRole(g, "rush");
+  assert.equal(you().role, "R");
+  assert.equal(you().y - g.play.los, 7, "even you start 7 yards back to rush");
+  assert.equal(g.play.def.filter((d) => d.human).length, 1);
+  g.specials.them = NO_MOVES();
+  E.snap(g);
+  const start = { x: you().x, y: you().y };
+  g.input.move = { x: 3, y: start.y };
+  for (let n = 0; n < 30 && g.mode === "live"; n++) E.tick(g, E.STEP);
+  assert.ok(you().x < start.x - 1.5, "she runs toward the point");
+  // Chasing the quarterback gets a sack or forces a throw.
+  run(g, (g) => { const P = g.play; g.input.move = P.phase === "run" ? { x: P.carrier.x, y: P.carrier.y } : P.phase === "air" ? { ...P.ball.to } : { x: P.off[0].x, y: P.off[0].y }; });
+  assert.ok(["sack", "incomplete", "int", "down", "td"].includes(g.result.kind));
+});
+
+test("whole games finish, 3 drives a side, and the result is one the leaderboard accepts", () => {
+  const tally = { win: 0, loss: 0, tie: 0 };
+  for (let seed = 1; seed <= 40; seed++) {
+    const g = playGame(seed);
+    const r = E.summary(g);
+    tally[r.result]++;
+    assert.equal(g.idx, 6, "six drives");
+    const { breakups, result, ...body } = r;
+    assert.ok(checkResult(body), `seed ${seed}: ${JSON.stringify(r)}`);
+    for (const team of ["us", "them"]) for (const id of E.SPECIAL_IDS) assert.ok(g.specials[team][id] === 0 || g.specials[team][id] === 1, `${team} ${id}: once a game at most`);
+  }
+  assert.ok(tally.win >= 12 && tally.loss >= 4, `a careful player wins more than she loses, but not always: ${JSON.stringify(tally)}`);
+  // Guessing loses: reading the defense is what wins.
+  let wins = 0;
+  for (let seed = 1; seed <= 40; seed++) if (E.summary(playGame(seed, { smart: false, moves: false })).result === "win") wins++;
+  assert.ok(wins <= 12, `random routes and throws should mostly lose, won ${wins} of 40`);
+});
+
+test("the lineup comes from the roster: you play, the others rotate, and nobody is rated", async () => {
+  const roster = ["Ann", "Bea", "Cal", "Dee", "Eve", "Fay", "Gia"].map((first, i) => ({ id: first.toLowerCase(), first, last: "Zz", n: i === 0 ? 4 : null }));
+  const g = E.createGame({ auto: false, seed: 2, roster, qbId: "cal" });
+  assert.equal(g.lineup.length, 5);
+  assert.equal(g.lineup[0].first, "Cal", "you are the quarterback");
+  assert.equal(new Set(g.lineup.map((p) => p.id)).size, 5);
+  assert.equal(g.lineup.find((p) => p.id === "ann")?.tag ?? "4", "4", "jersey number if she has one");
+  assert.equal(g.lineup[0].tag, "CZ", "initials if not");
+  const seen = new Set();
+  for (let seed = 1; seed <= 12; seed++) for (const p of E.createGame({ auto: false, seed, roster, qbId: "cal" }).lineup) seen.add(p.id);
+  assert.equal(seen.size, 7, "everyone gets on the field");
+  assert.equal(E.createGame({ auto: false, seed: 1, roster: roster.slice(0, 2), qbId: "ann" }).lineup.length, 5, "a short roster is filled up");
+  assert.equal(E.createGame({ auto: false, seed: 1 }).lineup[0].first, "You");
+  // No per-player numbers anywhere in the engine: everyone on a team moves alike.
+  const src = await readFile(new URL("../public/game/engine.js", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /rating|skill\b|speedOf/i);
+});
+
+test("special moves: three for offense, three for defense, each once a game", () => {
+  assert.deepEqual(E.SPECIAL_IDS.filter((id) => E.SPECIALS[id].side === "o"), ["fire", "pump", "turbo"]);
+  assert.deepEqual(E.SPECIAL_IDS.filter((id) => E.SPECIALS[id].side === "d"), ["dash", "freeze", "read"]);
+  const g = E.createGame({ auto: false, seed: 4 });
+  assert.deepEqual(g.specials.us, g.specials.them, "the Visitors get the same six");
+  for (const id of E.SPECIAL_IDS) assert.equal(g.specials.us[id], 1);
+  // Defense moves can't be used with the ball, and offense moves only at their moment.
+  for (const id of ["dash", "freeze", "read", "pump", "turbo"]) assert.equal(E.useSpecial(g, id), false, id);
+  assert.equal(E.useSpecial(g, "fire"), true);
+  assert.equal(g.specials.us.fire, 1, "Fire Pass is only spent when the ball is thrown");
+  assert.equal(E.useSpecial(g, "fire"), true);
+  assert.equal(g.play.armed.fire, false, "and can be switched off again");
+});
+
+test("Fire Pass can't be intercepted or knocked down; Pump Fake freezes the coverage; Turbo outruns it", () => {
+  // Thrown at a blanketed receiver, a normal pass is usually lost (see above). A Fire Pass is always caught.
+  for (let seed = 1; seed <= 25; seed++) {
+    const { g, go } = onePlay({ seed, look: { press: true, shade: 0 }, routes: { X: "hitch" }, target: "X", at: 1.3 });
+    E.useSpecial(g, "fire");
+    go();
+    assert.ok(["down", "td"].includes(g.result.kind), `seed ${seed}: ${g.result.kind}`);
+    assert.equal(g.specials.us.fire, 0);
+    assert.equal(E.canUse(g, "fire"), false);
+  }
+  // Pump Fake: the man on her stands still for a moment, so even the covered hitch comes open.
+  const plain = onePlay({ look: { press: true, shade: 0 }, routes: { X: "hitch" }, target: "X", at: 1.0 }).go().play.sep;
+  const faked = onePlay({ look: { press: true, shade: 0 }, routes: { X: "hitch" }, target: "X", at: 1.0 });
+  E.snap(faked.g);
+  let done = false, thrown = false;
+  run(faked.g, (g) => { if (!done && g.play.t >= 0.3) done = E.useSpecial(g, "pump"); if (!thrown && g.play.t >= 1.0) thrown = E.throwTo(g, IDX.X); });
+  assert.ok(faked.g.play.sep > plain + 1, `covered ${plain.toFixed(1)} yards without the fake, ${faked.g.play.sep.toFixed(1)} with it`);
+  assert.equal(faked.g.specials.us.pump, 0);
+  // Turbo: same play, same catch (a slant with the defender trailing), more yards after it.
+  const yards = (turbo) => { let sum = 0; for (let seed = 1; seed <= 20; seed++) { const { g, go } = onePlay({ seed, look: { press: true, shade: 1 }, deep: false, routes: { X: "slant" }, target: "X", at: 0.9 }); go((g) => { if (turbo && g.play.phase === "run") E.useSpecial(g, "turbo"); }); sum += g.result.kind === "td" ? 45 : g.result.yards; } return sum / 20; };
+  assert.ok(yards(true) > yards(false) + 1.5, `${yards(false)} yards a catch without Turbo, ${yards(true)} with it`);
+});
+
+test("Freeze stops their receivers, Eagle Eye shows the target, Flag Dash closes the gap", () => {
+  const defense = (seed) => { const g = E.createGame({ auto: false, seed }); g.result = { end: "downs" }; g.mode = "dead"; E.next(g); g.specials.them = NO_MOVES(); return g; };
+  // Freeze
+  let g = defense(8);
+  E.snap(g);
+  for (let n = 0; n < 30; n++) E.tick(g, E.STEP);
+  assert.equal(E.useSpecial(g, "freeze"), true);
+  const at = g.play.off.slice(1).map((o) => [o.x, o.y]);
+  for (let n = 0; n < 50 && g.play.phase === "pocket"; n++) E.tick(g, E.STEP);
+  if (g.play.phase === "pocket") assert.deepEqual(g.play.off.slice(1).map((o) => [o.x, o.y]), at, "nobody moved for most of a second");
+  assert.equal(E.useSpecial(g, "freeze"), false, "once a game");
+  // Eagle Eye: the receiver it marks is the one the ball goes to.
+  let shown = 0;
+  for (let seed = 1; seed <= 25; seed++) {
+    g = defense(seed);
+    assert.equal(E.useSpecial(g, "read"), true, "can be called before the snap");
+    E.snap(g);
+    const marked = g.play.fx.read;
+    assert.ok(marked >= 1 && marked <= 4);
+    run(g);
+    if (g.play.target > 0) { assert.equal(g.play.target, marked, `seed ${seed}`); shown++; }
+  }
+  assert.ok(shown >= 15);
+  // Flag Dash: twice the reach and a sprint.
+  g = defense(9);
+  E.snap(g);
+  const you = g.play.def.find((d) => d.human);
+  for (let n = 0; n < 20; n++) E.tick(g, E.STEP);
+  g.input.move = { x: you.x, y: you.y - 20 };
+  const from = you.y;
+  E.useSpecial(g, "dash");
+  for (let n = 0; n < 30 && g.mode === "live"; n++) E.tick(g, E.STEP);
+  assert.ok(from - you.y > 4.5, `half a second of dashing covers more than 4.5 yards, covered ${(from - you.y).toFixed(1)}`);
+  assert.equal(g.specials.us.dash, 0);
+});
+
+test("the Visitors use their special moves too, and say so", () => {
+  const used = new Set();
+  for (let seed = 1; seed <= 30; seed++) {
+    const g = E.createGame({ auto: false, seed });
+    const log = [];
+    const drain = () => { for (const e of g.events.splice(0)) log.push(e); };
+    let guard = 0;
+    while (g.mode !== "over" && guard++ < 400) {
+      if (g.mode === "xp") { E.chooseXp(g, 1); continue; }
+      if (g.mode === "dead") { E.next(g); continue; }
+      E.snap(g);
+      run(g, (g) => { if (g.poss === "us" && g.play.phase === "pocket" && g.play.t > 1.1) E.throwTo(g, 2); drain(); });
+      drain();
+    }
+    const theirs = log.filter((e) => e.by === "them").map((e) => e.id);
+    assert.equal(new Set(theirs).size, theirs.length, "each at most once a game");
+    theirs.forEach((id) => used.add(id));
+  }
+  assert.deepEqual([...used].sort(), [...E.SPECIAL_IDS].sort(), "over many games they use all six");
+});
+
+// ---- Who may load the game, and the leaderboard ----
+const invite = (env, list) => env.PHOTOS.put("access/members.json", JSON.stringify({ approved: list }));
+const RESULT = { us: 14, them: 6, comp: 8, att: 11, yds: 90, td: 2, int: 1, pulls: 3, sacks: 0, picks: 1 };
+const post = (b, body) => b.call("/api/game", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+// Let the next result in without waiting a minute.
+const rewind = (env) => { const d = JSON.parse(env.PHOTOS.dump("game/scores.json")); for (const p of Object.values(d.players)) p.last = new Date(Date.now() - 120000).toISOString(); env.PHOTOS.put("game/scores.json", JSON.stringify(d)); };
+
+test("the game page is public but empty; the game itself is only sent to signed-in team members", async () => {
+  const env = makeEnv();
+  invite(env, { "parent@example.com": {}, "guest@example.com": { type: "guest" } });
+  const visitor = browser(worker, env);
+  for (const p of ["/play", "/play.html", "/play.js"]) assert.equal((await visitor.call(p)).status, 200, p);
+  for (const p of ["/game/engine.js", "/game/main.js", "/game/view.js", "/game/art.js", "/game/sound.js", "/GAME/engine.js", "/%67ame/engine.js", "/game%2Fengine.js", "//game/engine.js", "/x/../game/engine.js", "/game/"]) {
+    const r = await visitor.call(p);
+    assert.equal(r.status, 401, p);
+    assert.doesNotMatch(await r.text(), /routePath|createGame/);
+  }
+  assert.equal((await visitor.call("/api/game")).status, 401);
+  assert.equal((await post(visitor, RESULT)).status, 401);
+  // Signed in at Cognito but not invited: still no game.
+  const stranger = browser(worker, env);
+  stranger.jar.set("__Host-rams_id", await cognito.sign({ email: "stranger@example.com" }));
+  assert.equal((await stranger.call("/game/engine.js")).status, 403);
+  assert.equal((await stranger.call("/api/game")).status, 403);
+  for (const who of ["parent@example.com", "guest@example.com", "coach@example.com"]) {
+    const b = browser(worker, env);
+    await b.signIn(cognito, who);
+    for (const p of ["/game/engine.js", "/game/main.js", "/game/view.js", "/game/art.js", "/game/sound.js"]) {
+      const r = await b.call(p);
+      assert.equal(r.status, 200, `${who} ${p}`);
+      assert.match(r.headers.get("cache-control"), /private/);
+      assert.match(r.headers.get("content-security-policy"), /script-src 'self'/);
+    }
+  }
+  // Nothing about the team in what the public can fetch.
+  for (const f of ["play.html", "play.js"]) {
+    const text = await readFile(new URL("../public/" + f, import.meta.url), "utf8");
+    assert.doesNotMatch(text, /\/api\/players|roster/i, f);
+  }
+});
+
+test("the roster tells a signed-in player which entry is hers, so she starts as quarterback", async () => {
+  const env = makeEnv();
+  env.PHOTOS.put("team/roster.json", JSON.stringify({ players: [{ ...SAMPLE_ROSTER[0], email: "sam@example.com" }, SAMPLE_ROSTER[1]] }));
+  invite(env, { "sam@example.com": { type: "player" }, "parent@example.com": {} });
+  const sam = browser(worker, env), parent = browser(worker, env);
+  await sam.signIn(cognito, "sam@example.com"); await parent.signIn(cognito, "parent@example.com");
+  const mine = (await (await sam.call("/api/players")).json()).roster;
+  assert.deepEqual(mine.map((p) => !!p.you), [true, false]);
+  assert.ok(!("email" in mine[0]), "her address still goes to coaches only");
+  assert.ok((await (await parent.call("/api/players")).json()).roster.every((p) => !p.you));
+});
+
+test("leaderboard: wins first, then points difference, then completion rate; names come from the roster", async () => {
+  const env = makeEnv();
+  env.PHOTOS.put("team/roster.json", JSON.stringify({ players: [{ ...SAMPLE_ROSTER[0], email: "sam@example.com" }, SAMPLE_ROSTER[1]] }));
+  env.PHOTOS.put("players/pat-test.json", JSON.stringify({ editors: ["parent@example.com"] }));
+  invite(env, { "sam@example.com": { type: "player" }, "parent@example.com": {}, "fan@example.com": {} });
+  const b = {};
+  for (const who of ["sam", "parent", "fan", "coach"]) { b[who] = browser(worker, env); await b[who].signIn(cognito, `${who}@example.com`); }
+  assert.deepEqual(await (await b.sam.call("/api/game")).json(), { board: [], me: null, canSave: true });
+
+  const first = await post(b.sam, RESULT);
+  assert.equal(first.status, 200);
+  const d = await first.json();
+  assert.equal(d.saved, true);
+  assert.deepEqual(d.board, [{ name: "Sam Z.", g: 1, w: 1, l: 0, t: 0, diff: 8, pct: 73, you: true }]);
+  assert.deepEqual([d.me.g, d.me.w, d.me.yds, d.me.pulls, d.me.place], [1, 1, 90, 3, 1]);
+  assert.equal((await post(b.sam, RESULT)).status, 429, "one result a minute at most");
+
+  // Same number of wins as Sam: the parent has the better points difference, the fan the worse completion rate.
+  await post(b.parent, { ...RESULT, us: 20, them: 0, td: 3 });
+  await post(b.fan, { ...RESULT, comp: 6 });
+  await post(b.coach, { ...RESULT, us: 0, them: 13, td: 0 });
+  rewind(env);
+  await post(b.coach, { ...RESULT, us: 6, them: 6, td: 1 });
+  const board = (await (await b.fan.call("/api/game")).json()).board;
+  assert.deepEqual(board.map((r) => [r.name, `${r.w}-${r.l}-${r.t}`, r.diff, r.pct, r.you]), [
+    ["Pat's family", "1-0-0", 20, 73, false],
+    ["Sam Z.", "1-0-0", 8, 73, false],
+    ["Rams family", "1-0-0", 8, 55, true],
+    ["Coach", "0-1-1", -13, 73, false],
+  ]);
+  // A second win puts Sam on top whatever the difference, and her totals add up.
+  rewind(env);
+  const again = await (await post(b.sam, { ...RESULT, us: 7, them: 6, td: 1, yds: 40 })).json();
+  assert.equal(again.board[0].name, "Sam Z.");
+  assert.deepEqual([again.me.g, again.me.w, again.me.pf, again.me.pa, again.me.yds, again.me.att], [2, 2, 21, 12, 130, 22]);
+  // No name or address is stored with the scores beyond the sign-in address that keys them.
+  const stored = JSON.parse(env.PHOTOS.dump("game/scores.json"));
+  assert.deepEqual(Object.keys(stored.players).sort(), ["coach@example.com", "fan@example.com", "parent@example.com", "sam@example.com"]);
+  assert.doesNotMatch(JSON.stringify(Object.values(stored.players)), /Sam|Pat|Zz/);
+  // Taken off the invite list: gone from the board at once.
+  invite(env, { "sam@example.com": { type: "player" }, "parent@example.com": {} });
+  assert.deepEqual((await (await b.sam.call("/api/game")).json()).board.map((r) => r.name), ["Sam Z.", "Pat's family", "Coach"]);
+});
+
+test("a guest can play and see the board, but a guest's result is not saved", async () => {
+  const env = makeEnv();
+  invite(env, { "parent@example.com": {}, "nana@example.com": { type: "guest", host: "parent@example.com" } });
+  const nana = browser(worker, env);
+  await nana.signIn(cognito, "nana@example.com");
+  assert.equal((await nana.call("/game/main.js")).status, 200);
+  assert.equal((await (await nana.call("/api/game")).json()).canSave, false);
+  assert.equal((await post(nana, RESULT)).status, 403);
+  assert.equal(env.PHOTOS.dump("game/scores.json"), undefined);
+  // A result saved before someone was made a guest no longer shows.
+  env.PHOTOS.put("game/scores.json", JSON.stringify({ players: { "nana@example.com": { g: 1, w: 1, l: 0, t: 0, pf: 8, pa: 0, comp: 1, att: 1 } } }));
+  assert.deepEqual((await (await nana.call("/api/game")).json()).board, []);
+});
+
+test("only results a real game can produce are saved, and only from this site", async () => {
+  const env = makeEnv();
+  const b = browser(worker, env);
+  await b.signIn(cognito, "coach@example.com");
+  const bad = [null, [], "win", {}, { ...RESULT, us: 99 }, { ...RESULT, us: -1 }, { ...RESULT, us: 14.5 }, { ...RESULT, us: "14" }, { ...RESULT, td: 4, us: 24 },
+    { ...RESULT, us: 30, td: 2 }, { ...RESULT, us: 3, td: 2 }, { ...RESULT, comp: 12 }, { ...RESULT, att: 60, comp: 60 }, { ...RESULT, yds: 400 }, { ...RESULT, int: 5 },
+    { ...RESULT, pulls: 99 }, { ...RESULT, comp: 1 }, (({ picks, ...r }) => r)(RESULT)];
+  for (const body of bad) assert.equal((await post(b, body)).status, 400, JSON.stringify(body));
+  assert.equal((await b.call("/api/game", { method: "POST", body: "not json" })).status, 400);
+  assert.equal((await b.call("/api/game", { method: "DELETE" })).status, 405);
+  assert.equal((await b.call("/api/game", { method: "POST", headers: { origin: "https://evil.example", "content-type": "application/json" }, body: JSON.stringify(RESULT) })).status, 403);
+  assert.equal(env.PHOTOS.dump("game/scores.json"), undefined, "nothing was written");
+  // Extra fields are dropped, not stored.
+  assert.equal((await post(b, { ...RESULT, name: "<b>me</b>", w: 50 })).status, 200);
+  const mine = JSON.parse(env.PHOTOS.dump("game/scores.json")).players["coach@example.com"];
+  assert.deepEqual([mine.w, mine.g, "name" in mine], [1, 1, false]);
+});

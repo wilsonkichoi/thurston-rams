@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import worker from "../src/index.js";
 import { parseReply, buildSystemPrompt, buildKnowledge } from "../src/chat.js";
-import { SITE, CFG, fakeCognito, fakeAI, makeEnv, browser, direct, SAMPLE_ROSTER } from "./helpers.mjs";
+import { SITE, CFG, sharedCognito, fakeAI, makeEnv, browser, direct, SAMPLE_ROSTER } from "./helpers.mjs";
+import "./game.test.mjs"; // the flag football game's tests run with these
 
 let cognito;
-before(async () => { cognito = await fakeCognito(); });
+before(async () => { cognito = await sharedCognito(); });
 
 test("public pages load without sign-in and carry the security headers", async () => {
   const b = browser(worker, makeEnv());
@@ -21,7 +22,7 @@ test("public pages load without sign-in and carry the security headers", async (
 test("the code holds no roster and no personal email address", async () => {
   const src = await readdir(new URL("../src/", import.meta.url));
   assert.ok(!src.includes("roster.js"), "the roster belongs in storage, not in src/");
-  const files = ["../wrangler.jsonc", ...src.map((f) => "../src/" + f), ...["index.html", "app.js", "schedule.js"].map((f) => "../public/" + f)];
+  const files = ["../wrangler.jsonc", ...src.map((f) => "../src/" + f), ...["index.html", "app.js", "schedule.js", "play.html", "play.js", "game/engine.js", "game/main.js", "game/view.js", "game/art.js", "game/sound.js"].map((f) => "../public/" + f)];
   for (const f of files) {
     const text = await readFile(new URL(f, import.meta.url), "utf8");
     const mail = text.match(/[\w.+-]+@(gmail|yahoo|icloud|outlook|hotmail|me|aol)\.[a-z]+/i);
