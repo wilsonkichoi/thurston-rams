@@ -15,7 +15,7 @@ export const STEP = 1 / 60;
 
 const MINX = 1.5, MAXX = FIELD.W - 1.5, MAXY = FIELD.L - 1.5;
 // Speeds in yards a second.
-const V = { recv: 6, carry: 5.7, ball: 19, pedal: 4.2, qb: 3.4, human: 6.4 };
+const V = { recv: 6, carry: 5.7, ball: 19, pedal: 4.2, qb: 3.4, scramble: 3.9, human: 6.4 };
 // How good the defense is. "cpu" defends against you; "mates" are your teammates when you play defense
 // (a little slower on purpose, so your own defender decides the play).
 const DEF = {
@@ -25,6 +25,8 @@ const DEF = {
 const ACCEL = 22;
 const PULL = 0.95; // how close a defender has to be to pull a flag
 const MAX_THROW = 32;
+// Auto QB: how much space a receiver needs before she throws, and how much she likes the deeper one.
+const AUTO = { open: 2.8, deep: 0.12 };
 
 // ---- Special moves ----
 // Video-game extras on top of the real rules. Each team gets each move once a game.
@@ -152,17 +154,19 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const pick = (R, list) => list[Math.floor(R() * list.length)];
 
 // roster: [{ id, first, last, n }] from the team's roster (never stored here). qbId: who you play as.
-export function createGame({ seed = 1, roster = [], qbId = "" } = {}) {
+// auto: Auto QB. Your quarterback slides away from the rusher and throws to an open receiver by herself,
+// so the person playing can think about the routes. A throw of your own still works at any time.
+export function createGame({ seed = 1, roster = [], qbId = "", auto = true } = {}) {
   const g = {
     rand: rng(seed), order: [], idx: 0,
     score: { us: 0, them: 0 },
     stats: { att: 0, comp: 0, yds: 0, td: 0, int: 0, sacked: 0, pulls: 0, sacks: 0, picks: 0, breakups: 0, plays: 0 },
     roster: roster.filter((p) => p && p.first).map((p) => ({ id: p.id, first: String(p.first), last: String(p.last || ""), n: p.n ?? null })),
-    qbId, lineup: [],
+    qbId, lineup: [], auto: !!auto,
     routes: { C: "drag", X: "slant", Y: "out", Z: "go" },
     role: "safety", // on defense: "safety" or "rush"
     mode: "call", poss: "us", drive: null, play: null, result: null, acc: 0,
-    input: { move: null, steer: null },
+    input: { move: null, steer: null, qb: null }, // where your finger is: your defender, your runner, your quarterback
     specials: { us: charges(), them: charges() },
     events: [], // special moves as they happen: { id, by: "us" | "them" }; the page shows and clears them
   };
@@ -223,7 +227,7 @@ function setupPlay(g) {
   layoutDefense(g);
   g.mode = "call";
   g.result = null;
-  g.input.move = g.input.steer = null;
+  g.input.move = g.input.steer = g.input.qb = null;
 }
 
 function layoutDefense(g) {
@@ -260,6 +264,7 @@ export function setRole(g, role) {
   g.role = role;
   layoutDefense(g);
 }
+export function setAuto(g, on) { g.auto = !!on; }
 export function snap(g) {
   if (g.mode !== "call") return;
   const P = g.play, us = g.poss === "us";
@@ -302,6 +307,7 @@ export function throwTo(g, i, hurried = false) {
   if (us && P.plan.read && g.specials.them.read > 0) { spend(g, "them", "read"); P.fx.jump = true; }
   P.target = i;
   P.phase = "air";
+  qb.vx = qb.vy = 0;
   return true;
 }
 
@@ -445,6 +451,7 @@ function step(g) {
     if (gap < reach(P, rusher)) { P.puller = rusher; return finish(g, "sack"); }
     if (P.t >= RULES.CLOCK) return finish(g, "clock");
     if (!us) cpuQuarterback(g, rusher, gap);
+    else yourQuarterback(g, rusher, gap);
   } else if (P.phase === "air") {
     const b = P.ball;
     b.t += STEP;
@@ -454,15 +461,40 @@ function step(g) {
   }
 }
 
-// Their quarterback: move away from the rusher, look at one receiver after another, throw to an open one.
-function cpuQuarterback(g, rusher, gap) {
-  const P = g.play, qb = P.off[0], c = P.cpu;
+// A quarterback on her own slides sideways, away from the rusher, once the rusher is close.
+function slide(qb, rusher, gap) {
   if (gap < 6) {
     const dir = qb.x === rusher.x ? (qb.x < 15 ? 1 : -1) : Math.sign(qb.x - rusher.x);
     const nx = clamp(qb.x + dir * V.qb * STEP, 7, 23);
     qb.vx = (nx - qb.x) / STEP; qb.x = nx;
   } else qb.vx = 0;
-  const open = (i) => Math.min(...P.def.map((d) => dist(d, P.off[i])));
+  qb.vy = 0;
+}
+const openBy = (P, i) => Math.min(...P.def.map((d) => dist(d, P.off[i])));
+
+// Your quarterback. Drag behind the line and she goes there (she may not cross the line of scrimmage with
+// the ball). With Auto QB on she also moves and throws by herself: to a receiver who has made her cut and
+// has space, the deeper one if two are open. If the routes you picked are covered, she has nothing good.
+function yourQuarterback(g, rusher, gap) {
+  const P = g.play, qb = P.off[0], to = g.input.qb;
+  if (to) moveToward(qb, clamp(to.x, 1.5, FIELD.W - 1.5), clamp(to.y, Math.max(0.5, P.los - 9), P.los - 1), V.scramble);
+  else if (g.auto) slide(qb, rusher, gap);
+  else qb.vx = qb.vy = 0;
+  if (!g.auto || P.t < 0.6) return;
+  const all = [1, 2, 3, 4], ready = all.filter((i) => P.rt >= readTime(P.off[i]));
+  const score = (i) => openBy(P, i) + (P.off[i].y - P.los) * AUTO.deep;
+  const best = (list) => list.reduce((a, b) => (score(b) > score(a) ? b : a));
+  if (gap < 2.4 && P.t > 0.7) return void throwTo(g, best(ready.length ? ready : all), true);
+  const open = ready.filter((i) => openBy(P, i) >= AUTO.open);
+  if (open.length) return void throwTo(g, best(open));
+  if (P.t > RULES.CLOCK - 1) throwTo(g, best(all));
+}
+
+// Their quarterback: move away from the rusher, look at one receiver after another, throw to an open one.
+function cpuQuarterback(g, rusher, gap) {
+  const P = g.play, qb = P.off[0], c = P.cpu;
+  slide(qb, rusher, gap);
+  const open = (i) => openBy(P, i);
   const best = () => c.reads.reduce((a, b) => (open(b) > open(a) ? b : a));
   if (gap < 2.4 && P.t > 0.7) return void throwTo(g, c.locked || g.rand() < 0.5 ? c.reads[c.i] : best(), true);
   if (P.t < c.at) return;

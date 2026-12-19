@@ -47,7 +47,10 @@ Live at `https://thurston-rams.42init.workers.dev`.
 | `public/schedule.js` | Practices and game days. Shared by the page and the chatbot |
 | `public/play.html`, `public/play.js` | The game's page and its doorway script. Public, and holds nothing about the team: it only checks who is signed in |
 | `public/game/engine.js` | The game: rules, downs, routes, coverage and the play simulation. No page code, so the tests run it |
-| `public/game/main.js` | The game's screen: pixel field, taps, results, leaderboard. Everything under `public/game/` is only sent to signed-in members |
+| `public/game/main.js` | The game's screens: taps, panels, menu, results, leaderboard. Everything under `public/game/` is only sent to signed-in members |
+| `public/game/view.js` | The picture of the field: the camera behind your team, the stadium, players, effects and on-field words |
+| `public/game/art.js` | The pixel art, all drawn by code (players, crowd, ball, a small pixel alphabet). No image files |
+| `public/game/sound.js` | Music and sound effects, all made in the browser from waves and noise. No sound files |
 | `src/game.js` | The game's leaderboard |
 | `aws/cognito.yaml` | Cognito user pool and app client |
 | `wrangler.jsonc` | Worker config, bindings and the non-secret vars |
@@ -110,17 +113,19 @@ A valid Cognito account is not enough to see anything. The Worker also checks th
 
 ## How the game works
 
-"Rams Drive" at `/play` teaches how the league plays flag football and how to choose a route. The owner asked for all of this, so keep it when changing the game:
+"Rams Drive" at `/play` teaches how the league plays flag football and how to choose a route. The rules and the play are in `engine.js` (in yards, no page code); the other files only show it. The owner asked for all of this, so keep it when changing the game:
 
 - **The league's own field and rules, not adult ones** (NFL FLAG 5 on 5, girls 6th to 8th grade; `src/rules.js` has the digest): 30 by 70 yards with two 10-yard end zones, start on your own 5, four downs to cross midfield and then three plays to score, no-run zones, rusher 7 yards back, 7 seconds to throw, touchdown 6, extra point 1 from the 5 or 2 from the 10, safety 2. The numbers are in `FIELD` and `RULES` in `engine.js` and a test pins them.
-- **The field runs up and down the screen**, with the player's own team at the bottom looking up the field, on offense and on defense, the way she stands on a real field.
+- **The field runs up and down the screen**, with the player's own team at the bottom looking up the field, on offense and on defense, the way she stands on a real field. The picture is drawn as seen from behind and above her team (`view.js` turns the engine's flat yards into that view and turns a tap back into a spot on the grass).
+- **It has to be easy on a phone** (the owner could not tell how to pass on his, and found the players too small to tap). So: **Auto QB**, on by default, where the quarterback dodges the rusher and throws to the first open receiver by herself, and the routes the player picked decide whether anyone is open; big name buttons under the field to pick a route or throw; one line of help on the field while Tips are on; a "How to play" card the first time. With Auto QB off the player throws every pass and can drag the quarterback behind the line.
+- **Music and sound effects**, original and made in the browser, with a Sound switch in the game's Menu.
 - **A whole game:** three drives a side against the "Visitors" (the computer). On offense the player is the quarterback: she picks each receiver's route, snaps, throws, and steers the runner. On defense she is the safety or the rusher and runs to her finger to break up the pass or pull the flag.
 - **The players are the team's roster**, fetched from `/api/players` after sign-in. Five are on the field, the signed-in player (or whoever is picked) always, the rest in a new order each drive. No names are in the code. **Nobody is rated:** everyone on a team moves at the same speed, in line with the site's no-stats rule for players.
 - **Reading the defense is the lesson.** Each defender is up close or backed off, and inside, outside or straight across from her receiver. Backed off means throw short; up close means run past her or cut away from her side. `goodRoutes()` says which routes beat a look, the route picker shows it as "Coach's pick" while Tips are on, and a test checks that the simulation agrees with every piece of that advice. If you change speeds, routes or coverage, run that test.
 - **Special moves** are the video-game part (owner's idea, his own designs, not copied from any game): Fire Pass, Pump Fake and Turbo on offense; Flag Dash, Freeze and Eagle Eye on defense. Each team has each once a game.
 - **Leaderboard:** most wins, then points difference, then completion rate. The board's names are made on every read from the roster and the invite list (a player by her roster address, "Coach", "<player>'s family" for someone who may edit a player page, otherwise "Rams family"), so nothing personal is stored with the scores and nobody types a name.
 - The game runs in the browser, so a result is what the browser sends. The Worker checks it is possible and rate limits it. That is enough for a team's own board, and it is not cheat-proof.
-- Look: pixel art drawn in code (no image files), the site's blue and gold, grown-up. Home team dark jerseys, Visitors light, as the league's rules say.
+- Look: detailed pixel art drawn in code (no image files), the site's blue and gold, grown-up. The owner asked for richer art in the style of an arcade flag football game he likes; the art here is original, so do not copy another game's characters or pictures. Home team dark jerseys, Visitors light, as the league's rules say. The person playing picks her own player's hair and skin tone on the start screen; everyone else's look is shuffled each game and never comes from the roster.
 
 To try it without Cloudflare or AWS: a small `node:http` server that hands each request to the Worker's `fetch()` with `makeEnv()` and `fakeCognito()` from `test/helpers.mjs`, then sign in with the fake's last sent code.
 

@@ -22,7 +22,7 @@ test("public pages load without sign-in and carry the security headers", async (
 test("the code holds no roster and no personal email address", async () => {
   const src = await readdir(new URL("../src/", import.meta.url));
   assert.ok(!src.includes("roster.js"), "the roster belongs in storage, not in src/");
-  const files = ["../wrangler.jsonc", ...src.map((f) => "../src/" + f), ...["index.html", "app.js", "schedule.js", "play.html", "play.js", "game/engine.js", "game/main.js"].map((f) => "../public/" + f)];
+  const files = ["../wrangler.jsonc", ...src.map((f) => "../src/" + f), ...["index.html", "app.js", "schedule.js", "play.html", "play.js", "game/engine.js", "game/main.js", "game/view.js", "game/art.js", "game/sound.js"].map((f) => "../public/" + f)];
   for (const f of files) {
     const text = await readFile(new URL(f, import.meta.url), "utf8");
     const mail = text.match(/[\w.+-]+@(gmail|yahoo|icloud|outlook|hotmail|me|aol)\.[a-z]+/i);

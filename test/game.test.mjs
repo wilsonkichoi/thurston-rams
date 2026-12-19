@@ -18,7 +18,7 @@ const IDX = { C: 1, X: 2, Y: 3, Z: 4 };
 const run = (g, each = () => {}) => { let n = 0; while (g.mode === "live" && n++ < 4000) { each(g); E.tick(g, E.STEP); } assert.notEqual(g.mode, "live", "the play ends"); };
 // One offensive play with the defense set by hand and no special moves from the other team.
 function onePlay({ seed = 5, look = { press: false, shade: 0 }, deep = true, rush = true, routes = {}, target = "X", at = 1, moves = false } = {}) {
-  const g = E.createGame({ seed });
+  const g = E.createGame({ auto: false, seed });
   if (!moves) g.specials.them = NO_MOVES();
   E.setDefense(g, { deep, rush, rushX: 18, looks: [look, look, look] });
   for (const r of E.RECEIVERS) E.setRoute(g, r, routes[r] || (r === "C" ? "hitch" : "go"));
@@ -27,7 +27,7 @@ function onePlay({ seed = 5, look = { press: false, shade: 0 }, deep = true, rus
 
 // A simple player for whole games: reads the defense as the game teaches, throws on time, defends by chasing the ball.
 function playGame(seed, { smart = true, moves = true } = {}) {
-  const g = E.createGame({ seed, roster: SAMPLE_ROSTER, qbId: SAMPLE_ROSTER[0].id }), R = E.rng(seed + 99);
+  const g = E.createGame({ auto: false, seed, roster: SAMPLE_ROSTER, qbId: SAMPLE_ROSTER[0].id }), R = E.rng(seed + 99);
   const AT = { hitch: 1.0, slant: 0.9, out: 0.85, in: 1.5, go: 1.0, corner: 1.3, post: 1.0, drag: 1.2 };
   let guard = 0;
   while (g.mode !== "over") {
@@ -68,7 +68,7 @@ test("the field and the numbers are NFL FLAG 5 on 5 as the league plays it", () 
   assert.equal(E.spotName(35), "midfield");
   assert.equal(E.spotName(52), "their 8");
   assert.deepEqual([29, 30, 34, 35, 54, 55, 59].map(E.inNoRunZone), [false, true, true, false, false, true, true]);
-  const g = E.createGame({ seed: 3 });
+  const g = E.createGame({ auto: false, seed: 3 });
   assert.equal(g.play.off.length + g.play.def.length, 10, "5 on 5");
   const rusher = g.play.def.find((d) => d.role === "R");
   assert.equal(rusher.y - g.play.los, 7, "the rusher lines up 7 yards from the line of scrimmage");
@@ -172,9 +172,66 @@ test("throwing into coverage is incomplete or intercepted, never a big gain", ()
   assert.ok(seen.int >= 8 && seen.incomplete >= 20 && seen.down <= 20, JSON.stringify(seen));
 });
 
+test("Auto QB throws by herself, and the routes you picked still decide the play", () => {
+  // Routes the coach's read recommends against this look, then routes that run straight into it.
+  const tally = (routes, look) => {
+    let done = 0, bad = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const g = E.createGame({ seed });
+      assert.equal(g.auto, true, "Auto QB is on unless you switch it off");
+      g.specials.them = NO_MOVES();
+      E.setDefense(g, { deep: true, rush: true, rushX: 18, looks: [look, look, look] });
+      for (const r of E.RECEIVERS) E.setRoute(g, r, routes[r]);
+      E.snap(g);
+      run(g); // nobody throws for her
+      assert.ok(g.play.target > 0, "she threw the ball herself");
+      assert.notEqual(g.result.kind, "clock", "she does not hold the ball for 7 seconds");
+      if (g.result.kind === "down" || g.result.kind === "td") done++;
+      if (g.result.kind === "int") bad++;
+    }
+    return { done, bad };
+  };
+  const good = tally({ C: "drag", X: "hitch", Y: "hitch", Z: "hitch" }, { press: false, shade: 0 });
+  const trap = tally({ C: "go", X: "hitch", Y: "hitch", Z: "hitch" }, { press: true, shade: 0 });
+  assert.ok(good.done >= 34, `short routes against a backed-off defense are caught: ${JSON.stringify(good)}`);
+  assert.ok(trap.done < good.done - 8, `the same routes against tight coverage are not: ${JSON.stringify(trap)}`);
+
+  // Your own throw still works with Auto QB on, and switching it off leaves every throw to you.
+  const g = E.createGame({ seed: 3 });
+  g.specials.them = NO_MOVES();
+  E.setDefense(g, { deep: true, rush: false, rushX: 18, looks: [{ press: true, shade: 0 }, { press: true, shade: 0 }, { press: true, shade: 0 }] });
+  for (const r of E.RECEIVERS) E.setRoute(g, r, "go");
+  E.snap(g);
+  run(g, (g) => { if (g.play.phase === "pocket" && g.play.t >= 0.3) E.throwTo(g, IDX.Z); });
+  assert.equal(g.play.target, IDX.Z);
+  const h = E.createGame({ seed: 3 });
+  E.setAuto(h, false);
+  h.specials.them = NO_MOVES();
+  E.setDefense(h, { deep: true, rush: false, rushX: 18, looks: [{ press: false, shade: 0 }, { press: false, shade: 0 }, { press: false, shade: 0 }] });
+  E.snap(h); run(h);
+  assert.equal(h.result.kind, "clock", "with Auto QB off, nobody throws for you");
+});
+
+test("you can drag the quarterback around behind the line, but never across it", () => {
+  const g = E.createGame({ auto: false, seed: 8 });
+  g.specials.them = NO_MOVES();
+  E.setDefense(g, { deep: true, rush: false, rushX: 18, looks: [{ press: false, shade: 0 }, { press: false, shade: 0 }, { press: false, shade: 0 }] });
+  E.snap(g);
+  const qb = g.play.off[0], los = g.play.los;
+  g.input.qb = { x: 26, y: los + 12 }; // a finger held far up the field, to the right
+  for (let n = 0; n < 150; n++) E.tick(g, E.STEP);
+  assert.ok(qb.x > 20, "she ran to the right");
+  assert.ok(qb.y <= los - 0.99, `she stops behind the line of scrimmage: ${qb.y} vs ${los}`);
+  g.input.qb = null;
+  const at = qb.x;
+  for (let n = 0; n < 30; n++) E.tick(g, E.STEP);
+  assert.ok(Math.abs(qb.x - at) < 0.05, "let go and she stands still");
+  assert.ok(E.throwTo(g, IDX.C), "and she can throw from where she is");
+});
+
 test("touchdown is 6, then one extra-point play: 1 point from the 5 or 2 from the 10", () => {
   for (const points of [1, 2]) {
-    const g = E.createGame({ seed: 11 });
+    const g = E.createGame({ auto: false, seed: 11 });
     g.specials.them = NO_MOVES();
     g.drive = { los: 56, down: 1, phase: "goal" };
     E.next(Object.assign(g, { mode: "dead", result: { end: null } })); // line up again from the 4
@@ -200,7 +257,7 @@ test("touchdown is 6, then one extra-point play: 1 point from the 5 or 2 from th
 });
 
 test("on defense you choose safety or rusher, and your defender goes where you point", () => {
-  const g = E.createGame({ seed: 21 });
+  const g = E.createGame({ auto: false, seed: 21 });
   g.idx = 1; g.result = { end: "downs" }; g.mode = "dead"; g.idx = 0; E.next(g);
   assert.equal(g.poss, "them");
   const you = () => g.play.def.find((d) => d.human);
@@ -241,17 +298,17 @@ test("whole games finish, 3 drives a side, and the result is one the leaderboard
 
 test("the lineup comes from the roster: you play, the others rotate, and nobody is rated", async () => {
   const roster = ["Ann", "Bea", "Cal", "Dee", "Eve", "Fay", "Gia"].map((first, i) => ({ id: first.toLowerCase(), first, last: "Zz", n: i === 0 ? 4 : null }));
-  const g = E.createGame({ seed: 2, roster, qbId: "cal" });
+  const g = E.createGame({ auto: false, seed: 2, roster, qbId: "cal" });
   assert.equal(g.lineup.length, 5);
   assert.equal(g.lineup[0].first, "Cal", "you are the quarterback");
   assert.equal(new Set(g.lineup.map((p) => p.id)).size, 5);
   assert.equal(g.lineup.find((p) => p.id === "ann")?.tag ?? "4", "4", "jersey number if she has one");
   assert.equal(g.lineup[0].tag, "CZ", "initials if not");
   const seen = new Set();
-  for (let seed = 1; seed <= 12; seed++) for (const p of E.createGame({ seed, roster, qbId: "cal" }).lineup) seen.add(p.id);
+  for (let seed = 1; seed <= 12; seed++) for (const p of E.createGame({ auto: false, seed, roster, qbId: "cal" }).lineup) seen.add(p.id);
   assert.equal(seen.size, 7, "everyone gets on the field");
-  assert.equal(E.createGame({ seed: 1, roster: roster.slice(0, 2), qbId: "ann" }).lineup.length, 5, "a short roster is filled up");
-  assert.equal(E.createGame({ seed: 1 }).lineup[0].first, "You");
+  assert.equal(E.createGame({ auto: false, seed: 1, roster: roster.slice(0, 2), qbId: "ann" }).lineup.length, 5, "a short roster is filled up");
+  assert.equal(E.createGame({ auto: false, seed: 1 }).lineup[0].first, "You");
   // No per-player numbers anywhere in the engine: everyone on a team moves alike.
   const src = await readFile(new URL("../public/game/engine.js", import.meta.url), "utf8");
   assert.doesNotMatch(src, /rating|skill\b|speedOf/i);
@@ -260,7 +317,7 @@ test("the lineup comes from the roster: you play, the others rotate, and nobody 
 test("special moves: three for offense, three for defense, each once a game", () => {
   assert.deepEqual(E.SPECIAL_IDS.filter((id) => E.SPECIALS[id].side === "o"), ["fire", "pump", "turbo"]);
   assert.deepEqual(E.SPECIAL_IDS.filter((id) => E.SPECIALS[id].side === "d"), ["dash", "freeze", "read"]);
-  const g = E.createGame({ seed: 4 });
+  const g = E.createGame({ auto: false, seed: 4 });
   assert.deepEqual(g.specials.us, g.specials.them, "the Visitors get the same six");
   for (const id of E.SPECIAL_IDS) assert.equal(g.specials.us[id], 1);
   // Defense moves can't be used with the ball, and offense moves only at their moment.
@@ -295,7 +352,7 @@ test("Fire Pass can't be intercepted or knocked down; Pump Fake freezes the cove
 });
 
 test("Freeze stops their receivers, Eagle Eye shows the target, Flag Dash closes the gap", () => {
-  const defense = (seed) => { const g = E.createGame({ seed }); g.result = { end: "downs" }; g.mode = "dead"; E.next(g); g.specials.them = NO_MOVES(); return g; };
+  const defense = (seed) => { const g = E.createGame({ auto: false, seed }); g.result = { end: "downs" }; g.mode = "dead"; E.next(g); g.specials.them = NO_MOVES(); return g; };
   // Freeze
   let g = defense(8);
   E.snap(g);
@@ -333,7 +390,7 @@ test("Freeze stops their receivers, Eagle Eye shows the target, Flag Dash closes
 test("the Visitors use their special moves too, and say so", () => {
   const used = new Set();
   for (let seed = 1; seed <= 30; seed++) {
-    const g = E.createGame({ seed });
+    const g = E.createGame({ auto: false, seed });
     const log = [];
     const drain = () => { for (const e of g.events.splice(0)) log.push(e); };
     let guard = 0;
@@ -363,7 +420,7 @@ test("the game page is public but empty; the game itself is only sent to signed-
   invite(env, { "parent@example.com": {}, "guest@example.com": { type: "guest" } });
   const visitor = browser(worker, env);
   for (const p of ["/play", "/play.html", "/play.js"]) assert.equal((await visitor.call(p)).status, 200, p);
-  for (const p of ["/game/engine.js", "/game/main.js", "/GAME/engine.js", "/%67ame/engine.js", "/game%2Fengine.js", "//game/engine.js", "/x/../game/engine.js", "/game/"]) {
+  for (const p of ["/game/engine.js", "/game/main.js", "/game/view.js", "/game/art.js", "/game/sound.js", "/GAME/engine.js", "/%67ame/engine.js", "/game%2Fengine.js", "//game/engine.js", "/x/../game/engine.js", "/game/"]) {
     const r = await visitor.call(p);
     assert.equal(r.status, 401, p);
     assert.doesNotMatch(await r.text(), /routePath|createGame/);
@@ -378,7 +435,7 @@ test("the game page is public but empty; the game itself is only sent to signed-
   for (const who of ["parent@example.com", "guest@example.com", "coach@example.com"]) {
     const b = browser(worker, env);
     await b.signIn(cognito, who);
-    for (const p of ["/game/engine.js", "/game/main.js"]) {
+    for (const p of ["/game/engine.js", "/game/main.js", "/game/view.js", "/game/art.js", "/game/sound.js"]) {
       const r = await b.call(p);
       assert.equal(r.status, 200, `${who} ${p}`);
       assert.match(r.headers.get("cache-control"), /private/);

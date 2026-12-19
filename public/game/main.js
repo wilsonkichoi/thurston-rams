@@ -1,7 +1,15 @@
-// Rams Drive: the page side of the game. Draws the field, takes taps, shows the results and the leaderboard.
-// The rules and the play itself are in engine.js. This file is only sent to signed-in team members,
-// and the names it shows come from the roster on the server (/api/players), never from the code.
+// Rams Drive: the page side of the game. Takes taps, shows the panels, the results and the leaderboard.
+// The rules and the play are in engine.js, the picture of the field in view.js, the pixel art in art.js and
+// the sound in sound.js. These files are only sent to signed-in team members, and the names shown come
+// from the roster on the server (/api/players), never from the code.
 import * as E from "./engine.js";
+import * as A from "./art.js";
+import * as Snd from "./sound.js";
+import { createView, COLOR } from "./view.js";
+
+const LOGO_SRC = "/rams.webp";
+const TEAM_SITE = '<a class="exit" href="/">&larr; Team site</a>';
+const QUIT_HREF = "/play";
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const $ = (id) => document.getElementById(id);
@@ -10,15 +18,19 @@ const api = async (path, opt = {}) => {
   if (!r.ok) throw new Error((await r.text().catch(() => "")) || "Error " + r.status);
   return r.json();
 };
+const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch {} return null; };
+const logoImg = LOGO_SRC ? `<img src="${LOGO_SRC}" alt="">` : "";
 
 // Receivers left to right as they line up, each with her own colour on the field and on her button.
 const ORDER = ["X", "Y", "C", "Z"];
 const IDX = { C: 1, X: 2, Y: 3, Z: 4 };
-const COLOR = { X: "#4cc9ff", Y: "#ff9d42", C: "#f4f6fb", Z: "#ff78b9" };
 const GOLD = "#f2c81e";
 
-const S = { root: null, me: null, roster: [], board: null, g: null, qbId: "", tips: true, cam: 0, key: "", flash: null, hike: 0, down: false, seen: {} };
-try { S.tips = localStorage.getItem("rams-drive-tips") !== "off"; } catch {}
+const S = { root: null, me: null, roster: [], board: null, g: null, qbId: "", tips: true, auto: true, key: "", hike: 0, down: false, paused: false, looks: null, lookKey: -1, hint: "", look: null, seed: 1, last: {} };
+S.tips = store("rams-drive-tips") !== "off";
+S.auto = store("rams-drive-auto") !== "off";
+try { S.look = JSON.parse(store("rams-drive-look") || "null"); } catch {}
+if (!S.look || typeof S.look !== "object") S.look = { skin: Math.floor(Math.random() * A.SKINS.length), hair: Math.floor(Math.random() * 5), style: Math.floor(Math.random() * A.STYLES.length) };
 
 export async function start(root, me) {
   S.root = root; S.me = me;
@@ -28,8 +40,7 @@ export async function start(root, me) {
     S.roster = d.roster.map((r) => ({ id: r.id, first: r.first, last: r.last, n: (d.players[r.id] || {}).n ?? null, you: !!r.you }));
   } catch { S.roster = []; }
   try { S.board = await api("/api/game"); } catch { S.board = null; }
-  const you = S.roster.find((p) => p.you);
-  let saved = ""; try { saved = localStorage.getItem("rams-drive-qb") || ""; } catch {}
+  const you = S.roster.find((p) => p.you), saved = store("rams-drive-qb") || "";
   S.qbId = (you || S.roster.find((p) => p.id === saved) || S.roster[0] || {}).id || "";
   home();
 }
@@ -45,150 +56,185 @@ const boardHtml = (b) => {
 };
 
 // ---- Start screen ----
+const HOW = `<ol class="how">
+  <li><b>Pick the routes.</b> Tap a name and choose where she runs. Her defender is <b>backed off? Throw short. Up close? Run past her.</b></li>
+  <li><b>Snap the ball.</b> Auto QB throws to the first receiver who gets open. Or tap a name to throw to her yourself.</li>
+  <li><b>After the catch,</b> press and hold where she should run.</li>
+  <li><b>On defense,</b> press and hold where you want to go. Reach the girl with the ball to pull her flag.</li>
+  <li><b>Special moves</b> are the gold buttons on the field. Each works <b>once a game</b>.</li></ol>`;
+const MORE = `<p class="quiet">Want to throw every pass yourself? Switch Auto QB off, next to the Snap button. Then you can also drag the quarterback around behind the line to get away from the rusher.</p>`;
+const RULES_HTML = `<ol class="how">
+  <li>A game is <b>3 drives for each team</b>. Every drive starts on the offense's own 5-yard line.</li>
+  <li><b>4 downs to cross midfield, then 3 plays to score.</b></li>
+  <li>The rusher starts <b>7 yards back</b>, and the quarterback has <b>7 seconds</b> to throw. She may not run across the line with the ball.</li>
+  <li>Touchdown 6 points. Extra point: 1 from the 5-yard line or 2 from the 10.</li></ol>`;
+
 function home() {
-  S.g = null;
+  S.g = null; Snd.musicStop();
   const opts = S.roster.map((p) => `<option value="${esc(p.id)}"${p.id === S.qbId ? " selected" : ""}>${esc(p.first + (p.last ? " " + p.last : ""))}</option>`).join("");
+  const pick = (id, label, names, val) => `<label>${label}<select id="${id}">${names.map((n, i) => `<option value="${i}"${i === val ? " selected" : ""}>${n}</option>`).join("")}</select></label>`;
   S.root.innerHTML = `<div class="home">
-    <header class="top"><a class="exit" href="/">&larr; Team site</a></header>
-    <div class="title"><img src="/rams.webp" alt=""><div><h1>Rams Drive</h1><p>Flag football the way our league plays it. Call the routes, read the defense, pull the flag.</p></div></div>
+    <header class="top">${TEAM_SITE}</header>
+    <div class="title">${logoImg}<div><h1>Rams Drive</h1><p>Flag football the way our league plays it. Call the routes, read the defense, pull the flag.</p></div></div>
     <section class="card">
       ${opts ? `<label for="qb">Who are you playing as?</label><select id="qb">${opts}</select>` : ""}
+      <div class="lookrow"><canvas id="look" width="240" height="162" aria-label="Your player"></canvas>
+        <div class="lookpick">${pick("l-style", "Hair", A.STYLE_NAMES, S.look.style)}${pick("l-hair", "Hair colour", A.HAIR_NAMES, S.look.hair)}${pick("l-skin", "Skin tone", A.SKINS.map((_, i) => "Tone " + (i + 1)), S.look.skin)}</div></div>
       <button type="button" class="btn solid big" id="go">Play a game</button>
+      <p class="quiet">The game has music and sound. You can switch it off in the Menu.</p>
       ${S.board && S.board.canSave === false ? '<p class="quiet">Guests can play, but their results are not saved on the leaderboard.</p>' : ""}
     </section>
-    <section class="card"><h2>How it works</h2><ol class="how">
-      <li>A game is <b>3 drives for each team</b>. On offense you are the quarterback. On defense you are one defender.</li>
-      <li>Every drive starts on the offense's own 5-yard line. <b>4 downs to cross midfield, then 3 plays to score.</b></li>
-      <li>Before the snap, look at each receiver's defender. <b>Backed off? Throw short. Up close? Run past her,</b> or cut away from the side she is standing on.</li>
-      <li>The rusher starts <b>7 yards back</b>, and the quarterback has <b>7 seconds</b> to throw.</li>
-      <li>On defense, press and hold on the field and you run there. Reach the girl with the ball to pull her flag.</li>
-      <li>Touchdown 6 points. Extra point: 1 from the 5-yard line or 2 from the 10.</li>
-      <li><b>Special moves</b> are the video-game part: three on offense, three on defense, each <b>once a game</b>. The Visitors have them too.</li></ol>
+    <section class="card"><h2>How to play</h2>${HOW}${MORE}</section>
+    <section class="card"><h2>The rules</h2>${RULES_HTML}
       <div class="moves">${E.SPECIAL_IDS.map((id) => `<p><b>${E.SPECIALS[id].name}</b> <i>${E.SPECIALS[id].side === "o" ? "offense" : "defense"}</i><br>${E.SPECIALS[id].what}</p>`).join("")}</div></section>
     <section class="card"><h2>Leaderboard</h2>${boardHtml(S.board)}</section>
   </div>`;
   const qb = $("qb");
-  if (qb) qb.onchange = () => { S.qbId = qb.value; try { localStorage.setItem("rams-drive-qb", S.qbId); } catch {} };
+  const drawLook = () => {
+    const x = $("look").getContext("2d"), me = S.roster.find((p) => p.id === S.qbId), look = { team: "rams", ...S.look, n: me ? me.n : null };
+    x.imageSmoothingEnabled = false; x.fillStyle = "#378c48"; x.fillRect(0, 0, 240, 162); x.fillStyle = "#3f9a4f"; x.fillRect(0, 0, 240, 81);
+    [["front", "idle"], ["back", "qb"], ["side", "run"]].forEach(([v, p], i) => x.drawImage(A.player(look, v, p, 0), i * 80 - 20, 0, 120, 162));
+  };
+  if (qb) qb.onchange = () => { S.qbId = qb.value; store("rams-drive-qb", S.qbId); drawLook(); };
+  for (const k of ["style", "hair", "skin"]) $("l-" + k).onchange = (e) => { S.look[k] = +e.target.value; store("rams-drive-look", JSON.stringify(S.look)); drawLook(); };
+  drawLook();
   $("go").onclick = play;
 }
 
 // ---- Game screen ----
-const PX = 6, MARGIN = 6, LW = E.FIELD.W * PX + MARGIN * 2;
-let LH = 200, K = 2, cv, c, buf, b, dither, last = 0, raf = 0;
+let cv, view, last = 0, raf = 0, fresh = true;
 
 function play() {
-  S.g = E.createGame({ seed: (Date.now() ^ (Math.random() * 2 ** 31)) >>> 0, roster: S.roster, qbId: S.qbId });
+  Snd.unlock(); Snd.musicStart(); Snd.musicMood(false);
+  S.seed = (Date.now() ^ (Math.random() * 2 ** 31)) >>> 0;
+  S.g = E.createGame({ seed: S.seed, roster: S.roster, qbId: S.qbId, auto: S.auto });
   S.root.innerHTML = `<div class="game">
-    <header class="hud"><a class="exit" href="/play" id="quit">Quit</a>
-      <div class="score"><b>RAMS</b><span id="s-us">0</span><i>:</i><span id="s-them">0</span><b>VISITORS</b></div>
-      <button type="button" class="ghost" id="tips" aria-pressed="${S.tips}">Tips ${S.tips ? "on" : "off"}</button></header>
-    <div class="downbar"><span class="side" id="side"></span><span id="down"></span><span id="drive"></span></div>
+    <header class="hud"><button type="button" class="menu" id="menu" aria-haspopup="dialog">&#9776; Menu</button>
+      <div class="score"><b>RAMS</b><span id="s-us">0</span><i>:</i><span id="s-them">0</span><b>VISITORS</b></div></header>
+    <div class="downbar"><span class="side" id="side"></span><span id="down"></span><span class="drive" id="drive"></span></div>
     <div class="fieldwrap" id="wrap"><canvas id="field" aria-label="The field"></canvas>
       <div class="clock" id="clock" hidden><i id="clock-bar"></i><span>7 seconds to throw</span></div>
-      <div class="specials" id="specials"></div>
-      <div class="flash" id="flash" hidden></div></div>
+      <div class="specials" id="specials"></div></div>
     <div class="panelwrap"><div class="panel" id="panel"></div></div>
     <div class="sheet" id="sheet" hidden></div>
   </div>`;
-  cv = $("field"); c = cv.getContext("2d");
-  buf = document.createElement("canvas"); b = buf.getContext("2d");
-  const d = document.createElement("canvas"); d.width = d.height = 2;
-  const dc = d.getContext("2d"); dc.fillStyle = "rgba(0,0,0,.2)"; dc.fillRect(0, 0, 1, 1); dc.fillRect(1, 1, 1, 1);
-  dither = b.createPattern(d, "repeat");
-  $("tips").onclick = () => { S.tips = !S.tips; try { localStorage.setItem("rams-drive-tips", S.tips ? "on" : "off"); } catch {}
-    $("tips").textContent = "Tips " + (S.tips ? "on" : "off"); $("tips").setAttribute("aria-pressed", S.tips); };
+  cv = $("field");
+  const logo = LOGO_SRC ? Object.assign(new Image(), { src: LOGO_SRC }) : null;
+  view = createView(cv, { logo });
+  $("menu").onclick = () => openMenu();
   cv.addEventListener("pointerdown", onDown); cv.addEventListener("pointermove", onMove);
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, onUp);
   $("panel").addEventListener("click", onPanel);
   $("sheet").addEventListener("click", onSheet);
-  $("specials").addEventListener("click", (e) => { const t = e.target.closest("button"); if (t && S.g && E.useSpecial(S.g, t.dataset.sp)) S.key = ""; });
+  $("specials").addEventListener("click", (e) => { const t = e.target.closest("button"); if (t && S.g && E.useSpecial(S.g, t.dataset.sp)) { if (t.dataset.sp === "fire") Snd.sfx("fireOn"); S.key = ""; } });
   addEventListener("resize", resize);
-  addEventListener("keydown", onKey);
+  if (window.ResizeObserver) new ResizeObserver(resize).observe($("wrap"));
+  addEventListener("keydown", onKey); addEventListener("keyup", onKey);
   resize();
-  S.cam = camTarget(); S.key = ""; S.flash = null; S.hike = 0;
+  S.key = ""; S.hike = 0; S.lookKey = -1; S.looks = null; S.paused = false; S.last = {}; fresh = true;
   last = performance.now();
   cancelAnimationFrame(raf);
   raf = requestAnimationFrame(frame);
+  if (store("rams-drive-help") !== "seen") { store("rams-drive-help", "seen"); openMenu(true); }
 }
 
 function resize() {
   if (!cv || !cv.isConnected) return;
-  const wrap = $("wrap"), w = wrap.clientWidth, h = wrap.clientHeight;
-  // As wide as fits, but never so wide that fewer than about 26 yards of field show.
-  const cssW = Math.max(160, Math.min(w, 560, h * 1.2)), unit = cssW / LW;
-  LH = Math.max(120, Math.floor(h / unit));
-  K = Math.max(2, Math.min(8, Math.round(unit * (window.devicePixelRatio || 1))));
-  cv.width = LW * K; cv.height = LH * K;
-  cv.style.width = cssW + "px"; cv.style.height = LH * unit + "px";
-  buf.width = LW; buf.height = LH;
+  const wrap = $("wrap");
+  view.resize(Math.max(200, Math.min(wrap.clientWidth, 560)), Math.max(160, wrap.clientHeight));
 }
 
-// ---- Camera: your team is always at the bottom, looking up the field. ----
-const flip = () => S.g.poss === "them";
-const vis = () => LH / PX;
-function camTarget() {
-  const g = S.g, P = g.play;
-  // On offense, leave room under the quarterback for the special move buttons.
-  let cam = P.los - (flip() ? 9 : 12);
-  const f = P.phase === "air" ? P.ball : P.phase === "run" || (P.phase === "done" && P.carrier) ? P.carrier : null;
-  if (f) {
-    const lo = flip() ? 9 : 9, hi = vis() - (flip() ? 9 : 9);
-    if (f.y > cam + hi) cam = f.y - hi;
-    if (f.y < cam + lo) cam = f.y - lo;
+// Who looks like what this game. You look the way you chose; everyone else is shuffled, a new way each game.
+function makeLooks() {
+  const g = S.g, R = E.rng(S.seed ^ 0x5bd1e995), rnd = (n) => Math.floor(R() * n);
+  const some = (team, n) => ({ team, skin: rnd(A.SKINS.length), hair: rnd(5), style: rnd(A.STYLES.length), n });
+  if (!S.looks) {
+    S.looks = { byId: new Map(), spare: [], them: [], ref: { team: "ref", skin: rnd(5), hair: rnd(6), style: 3, n: null } };
+    for (const p of g.roster) S.looks.byId.set(p.id, p.id === (g.roster.find((q) => q.id === g.qbId) || g.roster[0]).id ? { team: "rams", ...S.look, n: p.n } : some("rams", p.n));
+    for (let i = 0; i < 5; i++) S.looks.spare.push(some("rams", 20 + i * 7));
+    const nums = [2, 5, 8, 11, 14, 22, 30, 44].sort(() => R() - 0.5);
+    for (let i = 0; i < 8; i++) S.looks.them.push(some("vis", nums[i]));
   }
-  return Math.max(-2, Math.min(E.FIELD.L + 2 - vis(), cam));
-}
-const X = (x) => MARGIN + (flip() ? E.FIELD.W - x : x) * PX;
-const Y = (y) => (flip() ? (y - S.cam) * PX : LH - (y - S.cam) * PX);
-function toWorld(e) {
-  const r = cv.getBoundingClientRect(), lx = ((e.clientX - r.left) / r.width) * LW, ly = ((e.clientY - r.top) / r.height) * LH;
-  const x = (lx - MARGIN) / PX, y = flip() ? S.cam + ly / PX : S.cam + (LH - ly) / PX;
-  return { x: flip() ? E.FIELD.W - x : x, y };
+  S.looks.us = g.lineup.map((p, i) => S.looks.byId.get(p.id) || (i === 0 ? { team: "rams", ...S.look, n: null } : S.looks.spare[i]));
+  const on = new Set(g.lineup.map((p) => p.id));
+  S.looks.subs = g.roster.filter((p) => !on.has(p.id)).slice(0, 5).map((p) => S.looks.byId.get(p.id));
 }
 
 // ---- Input ----
-function nearestReceiver(p, reach) {
-  let best = null, d = reach;
-  for (const o of S.g.play.off.slice(1)) { const dd = Math.hypot(o.x - p.x, o.y - p.y); if (dd < d) { d = dd; best = o; } }
-  return best;
-}
 function onDown(e) {
-  const g = S.g; if (!g) return;
-  e.preventDefault();
+  const g = S.g; if (!g || S.paused) return;
+  e.preventDefault(); Snd.unlock();
   S.down = true;
   try { cv.setPointerCapture(e.pointerId); } catch {}
-  const p = toWorld(e), P = g.play;
+  const p = view.ground(e.clientX, e.clientY), P = g.play, recv = () => view.nearestOnScreen(e.clientX, e.clientY, P.off.slice(1));
   if (g.poss === "us") {
-    if (g.mode === "call") { const o = nearestReceiver(p, 3.2); if (o) openSheet(o.role); }
-    else if (g.mode === "live" && P.phase === "pocket") { const o = nearestReceiver(p, 5); if (o) E.throwTo(g, o.i); }
-    else if (g.mode === "live" && P.phase === "run") g.input.steer = p;
-  } else if (g.mode === "live") g.input.move = p;
+    if (g.mode === "call") { if (p && p.y > P.los - 2.5) openSheet(recv().role); }
+    else if (g.mode === "live" && P.phase === "pocket") {
+      // Behind the line: move the quarterback there. Past the line: throw to the receiver nearest the tap.
+      if (p && p.y < P.los - 0.5) g.input.qb = p; else if (E.throwTo(g, recv().i)) S.key = "";
+    } else if (g.mode === "live" && P.phase === "run") g.input.steer = p;
+  } else if (g.mode === "live") g.input.move = p || g.input.move;
 }
 function onMove(e) {
-  const g = S.g; if (!g || !S.down || g.mode !== "live") return;
-  const p = toWorld(e);
-  if (g.poss === "us") { if (g.play.phase === "run") g.input.steer = p; }
+  const g = S.g; if (!g || !S.down || g.mode !== "live" || S.paused) return;
+  const p = view.ground(e.clientX, e.clientY); if (!p) return;
+  if (g.poss === "us") { if (g.play.phase === "run") g.input.steer = p; else if (g.play.phase === "pocket" && g.input.qb) g.input.qb = p; }
   else g.input.move = p;
 }
 function onUp() {
   S.down = false;
-  if (S.g) S.g.input.steer = null; // let go and she runs straight; your defender keeps going to the last spot
+  if (S.g) S.g.input.steer = S.g.input.qb = null; // let go and she runs straight; your defender keeps going to the last spot
 }
+const held = {};
 function onKey(e) {
-  const g = S.g; if (!g || !cv || !cv.isConnected) return;
-  const n = "1234".indexOf(e.key);
-  if (n >= 0 && g.poss === "us" && g.mode === "live") E.throwTo(g, IDX[ORDER[n]]);
+  const g = S.g; if (!g || !cv || !cv.isConnected || S.paused) return;
+  if (e.type === "keydown") { const n = "1234".indexOf(e.key); if (n >= 0 && g.poss === "us" && g.mode === "live") E.throwTo(g, IDX[ORDER[n]]); }
+  if (e.key.startsWith("Arrow")) { held[e.key] = e.type === "keydown"; e.preventDefault(); }
+}
+// Arrow keys move the quarterback (or your defender) on a computer.
+function keysToInput(g) {
+  const dx = (held.ArrowRight ? 1 : 0) - (held.ArrowLeft ? 1 : 0), dy = (held.ArrowUp ? 1 : 0) - (held.ArrowDown ? 1 : 0);
+  if (S.down || g.mode !== "live") return;
+  const P = g.play, us = g.poss === "us", who = us ? (P.phase === "run" ? P.carrier : P.off[0]) : P.def.find((d) => d.human);
+  const to = dx || dy ? { x: who.x + dx * 4 * (us ? 1 : -1), y: who.y + dy * 4 * (us ? 1 : -1) } : null;
+  if (us && P.phase === "pocket") g.input.qb = to; else if (us && P.phase === "run") g.input.steer = to; else if (!us && to) g.input.move = to;
 }
 function onPanel(e) {
   const g = S.g, t = e.target.closest("button"); if (!t || !g) return;
-  if (t.dataset.role) openSheet(t.dataset.role);
+  Snd.unlock();
+  if (t.dataset.role) { Snd.sfx("tap"); openSheet(t.dataset.role); }
   else if (t.dataset.throw) E.throwTo(g, +t.dataset.throw);
-  else if (t.dataset.job) { E.setRole(g, t.dataset.job); S.key = ""; }
-  else if (t.dataset.xp) E.chooseXp(g, +t.dataset.xp);
+  else if (t.dataset.job) { Snd.sfx("pick"); E.setRole(g, t.dataset.job); S.key = ""; }
+  else if (t.dataset.xp) { Snd.sfx("pick"); E.chooseXp(g, +t.dataset.xp); fresh = true; }
+  else if (t.id === "auto") setAuto(!S.auto);
   else if (t.id === "snap") {
     if (g.poss === "us") E.snap(g);
     else if (!S.hike) { S.hike = performance.now() + 900; t.disabled = true; t.textContent = "Set…"; }
-  } else if (t.id === "next") { E.next(g); S.flash = null; $("flash").hidden = true; if (g.mode === "over") finish(); }
+  } else if (t.id === "next") { Snd.sfx("tap"); E.next(g); view.clear(); fresh = true; if (g.mode === "over") finish(); }
+}
+function setAuto(on) {
+  S.auto = on; store("rams-drive-auto", on ? "on" : "off");
+  if (S.g) E.setAuto(S.g, on);
+  Snd.sfx("pick"); S.key = "";
+}
+
+// ---- Menu: sound, tips, Auto QB, how to play, quit. The game waits while it is open. ----
+function openMenu(first = false) {
+  S.paused = true;
+  const sw = (id, name, on, what) => `<button type="button" class="switch" id="${id}" role="switch" aria-checked="${on}"><span><b>${name}</b><small>${what}</small></span><i>${on ? "On" : "Off"}</i></button>`;
+  $("sheet").innerHTML = `<div class="sheet-in menu-in" role="dialog" aria-label="${first ? "How to play" : "Menu"}">
+    <div class="sheet-top"><h3>${first ? "How to play" : "Menu"}</h3><button type="button" class="ghost" data-close>Close</button></div>
+    ${first ? "" : `<div class="switches">${sw("m-sound", "Sound", Snd.soundOn(), "Music and sound effects")}${sw("m-auto", "Auto QB", S.auto, "She dodges and throws by herself")}${sw("m-tips", "Tips", S.tips, "Coach's reads and hints")}</div><h3 class="sub">How to play</h3>`}
+    ${HOW}
+    <button type="button" class="btn solid big" data-close>${first ? "Got it" : "Back to the game"}</button>
+    ${first ? "" : `<a class="btn" href="${QUIT_HREF}" id="quit">Quit this game</a>`}</div>`;
+  $("sheet").hidden = false;
+  const flipSw = (id, now) => { const b = $(id); b.setAttribute("aria-checked", now); b.querySelector("i").textContent = now ? "On" : "Off"; };
+  if (!first) {
+    $("m-sound").onclick = () => { Snd.setSound(!Snd.soundOn()); flipSw("m-sound", Snd.soundOn()); Snd.sfx("pick"); };
+    $("m-auto").onclick = () => { setAuto(!S.auto); flipSw("m-auto", S.auto); };
+    $("m-tips").onclick = () => { S.tips = !S.tips; store("rams-drive-tips", S.tips ? "on" : "off"); flipSw("m-tips", S.tips); S.key = ""; };
+  }
 }
 
 // ---- Route picker ----
@@ -219,16 +265,18 @@ function openSheet(role) {
   $("sheet").hidden = false;
 }
 function onSheet(e) {
-  const t = e.target.closest("button");
-  if (t && t.dataset.route) { E.setRoute(S.g, t.dataset.for, t.dataset.route); S.key = ""; }
-  if (t || e.target === $("sheet")) $("sheet").hidden = true;
+  const t = e.target.closest("button, a");
+  if (t && t.dataset.route) { E.setRoute(S.g, t.dataset.for, t.dataset.route); Snd.sfx("pick"); S.key = ""; }
+  if (t && t.id === "quit") { Snd.musicStop(); return; }
+  if (t && t.getAttribute("role") === "switch") return;
+  if (t || e.target === $("sheet")) { $("sheet").hidden = true; S.paused = false; last = performance.now(); }
 }
 
 // ---- Panel under the field: changes with what is happening ----
 const routeName = (role) => E.ROUTES[S.g.routes[role]].name;
 function chips(throwing, off) {
   const g = S.g;
-  return `<div class="recv4">${ORDER.map((role, n) => {
+  return `<div class="recv4${throwing ? " throw" : ""}">${ORDER.map((role, n) => {
     const who = g.lineup[IDX[role]];
     return `<button type="button" ${throwing ? `data-throw="${IDX[role]}"` : `data-role="${role}"`} style="--c:${COLOR[role]}"${off ? " disabled" : ""}><i>${esc(who.tag || String(n + 1))}</i><b>${esc(who.first)}</b><span>${routeName(role)}</span></button>`;
   }).join("")}</div>`;
@@ -241,18 +289,25 @@ function renderPanel() {
   $("drive").textContent = `Drive ${E.driveNumber(g)}/${E.RULES.DRIVES}`;
   $("clock").hidden = !(g.mode === "live" && P.phase === "pocket");
   let h = "";
+  S.hint = "";
   if (g.mode === "call" && us) {
-    h = `<p class="hint">Tap a receiver to pick her route.</p>${chips(false)}<button type="button" class="btn solid big" id="snap">Snap the ball</button>`;
+    h = `<p class="hint">Tap a name to pick her route. Then snap.</p>${chips(false)}
+      <div class="snaprow"><button type="button" class="autoqb" id="auto" role="switch" aria-checked="${S.auto}"><b>Auto QB</b><i>${S.auto ? "On" : "Off"}</i></button><button type="button" class="btn solid big" id="snap">Snap the ball</button></div>`;
+    S.hint = "TAP A PLAYER TO PICK HER ROUTE";
   } else if (g.mode === "call") {
     const job = (k, name, what) => `<button type="button" data-job="${k}" aria-pressed="${g.role === k}"><b>${name}</b><small>${what}</small></button>`;
     h = `<p class="hint">Visitors' ball. Pick your job on defense.</p>
       <div class="seg">${job("safety", "Safety", "Start deep. Run to the ball when it is thrown.")}${job("rush", "Rusher", "Start 7 yards back. Chase the quarterback.")}</div>
       <button type="button" class="btn solid big" id="snap">Ready</button>`;
   } else if (g.mode === "live" && us) {
-    if (P.phase === "run") h = `<p class="hint big">Press and hold where she should run.<br>Cut away from the defenders.</p>`;
-    else h = `<p class="hint">${P.phase === "air" ? "The ball is in the air…" : "Tap the open receiver to throw to her."}</p>${chips(true, P.phase !== "pocket")}`;
+    if (P.phase === "run") { h = `<p class="hint big">Press and hold where she should run.<br>Cut away from the defenders.</p>`; S.hint = "PRESS AND HOLD WHERE SHE SHOULD RUN"; }
+    else {
+      h = `<p class="hint">${P.phase === "air" ? "The ball is in the air…" : S.auto ? "Auto QB throws when someone gets open. Or tap a name now." : "Tap a name to throw to her. Drag behind the line to move."}</p>${chips(true, P.phase !== "pocket")}`;
+      if (P.phase === "pocket") S.hint = S.auto ? "AUTO QB IS LOOKING FOR AN OPEN RECEIVER" : "TAP A NAME BELOW TO THROW";
+    }
   } else if (g.mode === "live") {
     h = `<p class="hint big">Press and hold on the field and you run there.<br>${P.phase === "run" ? "Get to the girl with the ball and pull her flag." : g.role === "rush" ? "Get to the quarterback before she throws." : "Watch the quarterback. Run to the ball when she throws."}</p>`;
+    S.hint = P.phase === "run" ? "GET TO HER AND PULL THE FLAG" : "PRESS AND HOLD WHERE YOU WANT TO RUN";
   } else if (g.mode === "dead") {
     const r = g.result;
     h = `<div class="result ${r.kind}"><h3>${esc(r.title)}</h3><p>${esc(r.ref)}</p>${r.tip && S.tips ? `<p class="tip"><b>Coach:</b> ${esc(r.tip)}</p>` : ""}
@@ -269,168 +324,38 @@ function renderPanel() {
     const left = g.specials.us[id], on = id === "fire" && P.armed.fire;
     return `<button type="button" data-sp="${id}" class="${on ? "on" : ""}${left ? "" : " used"}" title="${esc(E.SPECIALS[id].what)}"${E.canUse(g, id) ? "" : " disabled"}><b>${E.SPECIALS[id].name}</b><span>${on ? "Ready" : left ? "1 left" : "Used"}</span></button>`;
   }).join("");
-  if (g.mode !== "call") $("sheet").hidden = true;
+  if (g.mode !== "call" && !S.paused) $("sheet").hidden = true;
 }
-const showFlash = (word, gold, ms = 1100) => { const f = $("flash"); f.textContent = word; f.hidden = false; f.className = "flash" + (gold ? " gold" : ""); S.flash = performance.now() + ms; };
-const FLASH = { td: "TOUCHDOWN", int: "INTERCEPTED", incomplete: "INCOMPLETE", sack: "FLAG PULLED", clock: "7 SECONDS", down: "FLAG PULLED" };
+const WORD = { td: "TOUCHDOWN!", int: "INTERCEPTED", incomplete: "INCOMPLETE", sack: "FLAG PULLED", clock: "7 SECONDS", down: "FLAG PULLED" };
 
-// ---- Drawing ----
-const SPRITE = {
-  back: ["..hhhh..", ".hhhhhh.", ".hhhhhh.", "..shhs..", ".jjhhjj.", "sjjjjjjs", "sjjnnjjs", ".jjjjjj.", "fkkkkkkf", ".kk..kk."],
-  front: ["..hhhh..", ".hhhhhh.", ".hssssh.", ".hssssh.", "..jssj..", "sjjjjjjs", "sjjnnjjs", ".jjjjjj.", "fkkkkkkf", ".kk..kk."],
-  legs: [[".ss..ss.", ".bb..bb."], [".ss..bb.", ".bb....."], [".bb..ss.", ".....bb."]],
-};
-const PAL = {
-  rams: { h: "#2a1c14", s: "#d9a57c", j: "#2f67cc", n: "#f2c81e", k: "#0f2a5c", f: "#f2c81e", b: "#10131a" },
-  vis: { h: "#2a1c14", s: "#d9a57c", j: "#f4f6fb", n: "#aeb6c6", k: "#3a4152", f: "#ff5a4f", b: "#10131a" },
-};
-function sprite(px, py, team, facing, frame) {
-  const rows = [...SPRITE[facing], ...SPRITE.legs[frame]], pal = PAL[team], x0 = Math.round(px) - 4, y0 = Math.round(py) - 11;
-  b.fillStyle = "rgba(0,0,0,.28)"; b.fillRect(x0 + 1, y0 + 11, 6, 2);
-  for (let r = 0; r < rows.length; r++) for (let q = 0; q < 8; q++) {
-    const ch = rows[r][q]; if (ch === ".") continue;
-    b.fillStyle = pal[ch]; b.fillRect(x0 + q, y0 + r, 1, 1);
+// What just happened, turned into sound, a banner and sparks.
+function react(g, was) {
+  const P = g.play, L = S.last, us = g.poss === "us";
+  if (was.mode === "call" && g.mode === "live") { Snd.sfx("hike"); Snd.musicMood(true); view.callOut("HIKE!", "#ffffff", 0.6); }
+  if (was.phase === "pocket" && P.phase === "air") Snd.sfx(P.ball.fire ? "fire" : "throw");
+  if (was.phase === "air" && P.phase === "run") { Snd.sfx("catch"); view.burst("catch", P.carrier); }
+  if (g.mode === "live" && P.phase === "pocket") { const left = Math.ceil(E.RULES.CLOCK - P.t); if (left <= 3 && left !== L.tick) { L.tick = left; Snd.sfx("tick"); } } else L.tick = 0;
+  if (was.mode === "live" && g.mode === "dead") {
+    const r = g.result, good = r.kind === "td" || r.good, ours = good ? us : r.kind === "int" || r.kind === "sack" || r.how === "breakup" ? !us : false;
+    const word = r.kind === "down" && r.how === "out" ? "OUT OF BOUNDS" : r.end === "xp" ? (r.good ? "IT'S GOOD!" : "NO GOOD") : !us && r.kind === "int" ? "PICKED OFF!" : WORD[r.kind];
+    view.banner(word, r.first ? "ACROSS MIDFIELD: 3 PLAYS TO SCORE" : r.end === "downs" ? "TURNOVER ON DOWNS" : r.end === "safety" ? "SAFETY: 2 POINTS" : "", ours ? GOLD : good || r.kind === "int" ? "#ff6b61" : "#ffffff", 1.8);
+    Snd.musicMood(false);
+    if (r.end === "xp") Snd.sfx(r.good ? "good" : "nogood");
+    else if (r.kind === "td") { Snd.sfx("td"); view.cheer(3); if (us) view.party(); view.burst("boom", P.carrier); }
+    else if (r.kind === "int") { Snd.sfx(us ? "int" : "pick6"); view.burst("catch", P.near); if (!us) view.cheer(2); }
+    else if (r.kind === "incomplete") Snd.sfx("incomplete");
+    else if (r.kind === "clock") Snd.sfx("whistleLong");
+    else if (r.how === "out") { Snd.sfx("out"); Snd.sfx("whistle"); }
+    else { Snd.sfx("flag"); view.burst("flag", r.kind === "sack" ? P.off[0] : P.carrier, A.TEAMS[us ? "rams" : "vis"].flag); if (!us) view.cheer(1.5); }
+    if (r.first) Snd.sfx("first");
   }
-}
-const moving = (p) => Math.hypot(p.vx, p.vy) > 0.6;
-const legFrame = (p, t) => (moving(p) ? 1 + (Math.floor(t * 9) & 1) : 0);
-
-function drawField() {
-  const F = E.FIELD, g = S.g, P = g.play, x0 = MARGIN, w = F.W * PX;
-  b.fillStyle = "#12381d"; b.fillRect(0, 0, LW, LH);
-  const lo = Math.max(0, Math.floor(S.cam)), hi = Math.min(F.L, Math.ceil(S.cam + vis()) + 1);
-  for (let y = lo; y < hi; y++) {
-    const ez = y < F.OWN_GOAL || y >= F.GOAL, band = Math.floor((y + 100) / 5) & 1;
-    b.fillStyle = ez ? (band ? "#1b4690" : "#1f4fa0") : band ? "#2f8742" : "#2a7b3b";
-    const a = Y(y), z = Y(y + 1);
-    b.fillRect(x0, Math.round(Math.min(a, z)), w, Math.ceil(Math.abs(a - z)));
+  while (g.events.length) {
+    const ev = g.events.shift(), mine = ev.by === "us";
+    view.callOut((mine ? "" : "VISITORS: ") + E.SPECIALS[ev.id].name.toUpperCase() + "!", mine ? GOLD : "#ff6b61", 1.1);
+    if (ev.id !== "fire") Snd.sfx(ev.id);
+    if (ev.id === "freeze") for (const o of P.off.slice(1)) view.burst("ice", o);
+    S.key = "";
   }
-  // No-run zones: the 5 yards before midfield and before the goal line.
-  b.fillStyle = dither;
-  for (const top of [F.MID, F.GOAL]) { const a = Y(top - E.RULES.NO_RUN), z = Y(top); b.fillRect(x0, Math.round(Math.min(a, z)), w, Math.round(Math.abs(a - z))); }
-  // Yard lines every 5, the goal lines, and midfield in gold.
-  for (let y = 0; y <= F.L; y += 5) {
-    const py = Math.round(Y(y)); if (py < -2 || py > LH + 2) continue;
-    const goal = y === F.OWN_GOAL || y === F.GOAL, mid = y === F.MID;
-    b.fillStyle = mid ? GOLD : goal || y === 0 || y === F.L ? "#ffffff" : "rgba(255,255,255,.5)";
-    b.fillRect(x0, py - (goal || mid ? 1 : 0), w, goal || mid ? 2 : 1);
-  }
-  b.fillStyle = "rgba(255,255,255,.45)";
-  for (let y = lo; y < hi; y++) { if (y % 5 === 0 || y < F.OWN_GOAL || y > F.GOAL) continue; const py = Math.round(Y(y)); b.fillRect(x0 + 1, py, 2, 1); b.fillRect(x0 + w - 3, py, 2, 1); }
-  b.fillStyle = "#ffffff"; b.fillRect(x0 - 1, Math.round(Math.min(Y(0), Y(F.L))), 1, F.L * PX); b.fillRect(x0 + w, Math.round(Math.min(Y(0), Y(F.L))), 1, F.L * PX);
-  // Line of scrimmage, and before the snap the rush line 7 yards from it.
-  if (P.phase !== "done" || !P.carrier) { b.fillStyle = "#9cc2ff"; b.fillRect(x0, Math.round(Y(P.los)), w, 1); }
-  if (g.mode === "call") { b.fillStyle = "rgba(255,255,255,.85)"; const py = Math.round(Y(P.los + E.RULES.RUSH)); for (let x = x0; x < x0 + w; x += 4) b.fillRect(x, py, 2, 1); }
-}
-
-function drawRoutes() {
-  const g = S.g, P = g.play;
-  if (g.poss !== "us" || !(g.mode === "call" || (g.mode === "live" && P.phase === "pocket"))) return;
-  for (const o of P.off.slice(1)) {
-    const pts = E.routePath(o.x0, o.y0, o.side, g.routes[o.role]);
-    b.fillStyle = COLOR[o.role]; b.globalAlpha = g.mode === "call" ? 0.95 : 0.4;
-    for (let d = 1.2; d < 30; d += 0.5) {
-      const [x, y] = E.posOnPath(pts, d), end = E.posOnPath(pts, d + 0.5);
-      if (end[0] === x && end[1] === y) { b.fillRect(Math.round(X(x)) - 2, Math.round(Y(y)) - 2, 4, 4); break; }
-      if (Math.floor(d * 2) % 3 !== 2) b.fillRect(Math.round(X(x)) - 1, Math.round(Y(y)) - 1, 2, 2);
-    }
-    b.globalAlpha = 1;
-  }
-}
-
-function drawPlayers(t) {
-  const g = S.g, P = g.play, us = g.poss === "us", list = [];
-  for (const o of P.off) list.push({ p: o, team: us ? "rams" : "vis", facing: us ? "back" : "front" });
-  for (const d of P.def) list.push({ p: d, team: us ? "vis" : "rams", facing: us ? "front" : "back" });
-  list.sort((a, z) => Y(a.p.y) - Y(z.p.y));
-  for (const { p, team, facing } of list) {
-    const px = X(p.x), py = Y(p.y);
-    if (py < -6 || py > LH + 16) continue;
-    // Gold ring: the player you control.
-    if ((us && p.role === "QB") || p.human) { b.fillStyle = GOLD; b.fillRect(Math.round(px) - 5, Math.round(py), 10, 1); b.fillRect(Math.round(px) - 4, Math.round(py) + 1, 8, 1); b.fillRect(Math.round(px) - 4, Math.round(py) - 1, 8, 1); }
-    const fx = P.fx, liveNow = g.mode === "live";
-    // Turbo and Flag Dash: streaks trailing behind her.
-    if (liveNow && ((p === P.carrier && P.tRun < fx.turbo) || (p === fx.dasher && P.t < fx.dash))) {
-      const v = Math.hypot(p.vx, p.vy) || 1, ux = (p.vx / v) * (flip() ? -1 : 1), uy = (p.vy / v) * (flip() ? 1 : -1);
-      for (let n = 1; n <= 4; n++) { b.fillStyle = p === P.carrier ? `rgba(242,200,30,${0.7 - n * 0.14})` : `rgba(160,215,255,${0.75 - n * 0.15})`; b.fillRect(Math.round(px - ux * n * 4) - 3, Math.round(py - uy * n * 4) - 8, 6, 7); }
-    }
-    sprite(px, py, team, facing, P.phase === "pre" || P.phase === "done" ? 0 : legFrame(p, t));
-    // Freeze: receivers iced over.
-    if (liveNow && p.route && P.t >= fx.freezeFrom && P.t < fx.freeze && P.phase !== "run") {
-      b.fillStyle = "rgba(150,222,255,.6)"; b.fillRect(Math.round(px) - 5, Math.round(py) - 12, 10, 14);
-      b.fillStyle = "#ffffff"; b.fillRect(Math.round(px) - 5, Math.round(py) - 12, 2, 1); b.fillRect(Math.round(px) + 3, Math.round(py) - 4, 2, 1); b.fillRect(Math.round(px) - 2, Math.round(py) + 1, 1, 1);
-    }
-    // Eagle Eye: a gold arrow over the receiver the ball is going to.
-    if (liveNow && fx.read === p.i && p.route && P.phase !== "run") {
-      const bob = Math.round(Math.sin(t * 9) * 1.5), ay = Math.round(py) - 17 + bob;
-      b.fillStyle = GOLD; b.fillRect(Math.round(px) - 3, ay, 7, 2); b.fillRect(Math.round(px) - 2, ay + 2, 5, 1); b.fillRect(Math.round(px) - 1, ay + 3, 3, 1); b.fillRect(Math.round(px), ay + 4, 1, 1);
-    }
-    // Pump Fake: the defenders who bit on it.
-    if (liveNow && P.t < fx.pump && !p.route && p.role !== "QB" && !p.human && (p.role !== "R" || !p.rush) && !P.carrier) { b.fillStyle = GOLD; b.fillRect(Math.round(px), Math.round(py) - 17, 2, 4); b.fillRect(Math.round(px), Math.round(py) - 12, 2, 1); }
-    // Fire Pass switched on: the ball glows in her hand.
-    if (p.role === "QB" && P.armed.fire && us && (P.phase === "pre" || P.phase === "pocket")) { b.fillStyle = (Math.floor(t * 10) & 1) ? "#ff9b2f" : "#ffd23f"; b.fillRect(Math.round(px) + 1, Math.round(py) - 8, 5, 1); b.fillRect(Math.round(px) + 2, Math.round(py) - 9, 3, 1); b.fillRect(Math.round(px) + 3, Math.round(py) - 10, 1, 1); }
-    if (p === P.carrier || (p.role === "QB" && (P.phase === "pre" || P.phase === "pocket"))) { b.fillStyle = "#7a4a21"; b.fillRect(Math.round(px) + 2, Math.round(py) - 6, 3, 2); }
-  }
-  // The ball in the air: a shadow on the grass and the ball above it.
-  if (P.phase === "air") {
-    const k = P.ball.t / P.ball.T, h = Math.sin(Math.PI * k) * Math.min(4, P.ball.len / 5), px = Math.round(X(P.ball.x)), py = Math.round(Y(P.ball.y));
-    b.fillStyle = "rgba(0,0,0,.3)"; b.fillRect(px - 1, py, 3, 1);
-    if (P.ball.fire) {
-      // A tail of flame behind the ball.
-      const FIRE = ["#fff3a0", "#ffd23f", "#ff9b2f", "#ff5a1f", "#c9301a", "#7a1d10"];
-      for (let n = FIRE.length; n >= 1; n--) {
-        const kk = Math.max(0, k - n * 0.05), hh = Math.sin(Math.PI * kk) * Math.min(4, P.ball.len / 5);
-        const fx2 = Math.round(X(P.ball.fx + (P.ball.to.x - P.ball.fx) * kk)), fy2 = Math.round(Y(P.ball.fy + (P.ball.to.y - P.ball.fy) * kk)) - 5 - Math.round(hh * PX);
-        const sz = Math.max(2, 8 - n + ((Math.floor(t * 20) + n) & 1) * 2);
-        b.fillStyle = FIRE[n - 1]; b.fillRect(fx2 - (sz >> 1), fy2 - (sz >> 1) + 1, sz, sz);
-      }
-    }
-    b.fillStyle = P.ball.fire ? "#fff3a0" : "#8a5526"; b.fillRect(px - 1, py - 5 - Math.round(h * PX), 3, 2);
-    b.fillStyle = "#f4f6fb"; b.fillRect(px, py - 5 - Math.round(h * PX), 1, 1);
-  }
-  // A pulled flag, held up.
-  if (P.phase === "done" && P.puller) { b.fillStyle = PAL[us ? "rams" : "vis"].f; b.fillRect(Math.round(X(P.puller.x)) + 3, Math.round(Y(P.puller.y)) - 15, 2, 4); }
-}
-
-// Sharp text goes on top of the pixel picture.
-function text(str, x, y, size, color, align = "center", weight = 600) {
-  c.font = `${weight} ${size * K}px "Barlow Condensed", "Arial Narrow", sans-serif`;
-  c.textAlign = align; c.textBaseline = "middle"; c.fillStyle = color;
-  c.fillText(str, x * K, y * K);
-}
-function tag(str, x, y, color, ink = "#0b1730") {
-  c.font = `800 ${7 * K}px "Barlow Condensed", "Arial Narrow", sans-serif`;
-  const w = Math.max(9, c.measureText(str).width / K + 4);
-  c.fillStyle = color; c.beginPath(); c.roundRect((x - w / 2) * K, (y - 4.5) * K, w * K, 9 * K, 3 * K); c.fill();
-  text(str, x, y + 0.5, 7, ink, "center", 800);
-}
-function drawLabels() {
-  const F = E.FIELD, g = S.g, P = g.play, us = g.poss === "us", left = MARGIN + 4, right = LW - MARGIN - 4;
-  const on = (y) => { const py = Y(y); return py > 4 && py < LH - 4; };
-  for (const [y, name] of [[5, "RAMS"], [65, "RAMS"]]) if (on(y)) text(name, LW / 2, Y(y), 22, "rgba(242,200,30,.85)", "center", 800);
-  for (const y of [20, 30, 40, 50]) if (on(y)) { const n = String(Math.min(y - F.OWN_GOAL, F.GOAL - y)); text(n, left + 8, Y(y) , 9, "rgba(255,255,255,.55)", "center", 800); text(n, right - 8, Y(y), 9, "rgba(255,255,255,.55)", "center", 800); }
-  if (on(F.MID)) text("MIDFIELD", LW / 2, Y(F.MID) + (flip() ? 5 : -5), 6, GOLD, "center", 800);
-  for (const top of [F.MID, F.GOAL]) if (on(top - 2.5)) text("NO-RUN ZONE", right, Y(top - 2.5), 5, "rgba(255,255,255,.6)", "right");
-  if (g.mode === "call" && on(P.los + E.RULES.RUSH)) text("RUSH LINE · 7 YARDS", left, Y(P.los + E.RULES.RUSH) + (flip() ? 4 : -4), 5, "rgba(255,255,255,.85)", "left");
-
-  const live = g.mode === "live";
-  if (us) {
-    for (const o of P.off) {
-      const who = g.lineup[o.i]; if (Y(o.y) < 8) continue;
-      tag(who.tag || "QB", X(o.x), Y(o.y) + 8, o.role === "QB" ? GOLD : COLOR[o.role]);
-    }
-    if (S.tips && g.mode === "call") for (const d of P.def) {
-      let s = "";
-      if (d.role === "CB") s = (d.look.press ? "CLOSE" : "OFF") + (d.look.shade ? (d.look.shade < 0 ? " · INSIDE" : " · OUTSIDE") : "");
-      else if (d.role === "S") s = d.deep ? "SAFETY DEEP" : "SAFETY UP";
-      else s = d.rush ? "RUSHER" : "NO RUSH";
-      if (on(d.y)) text(s, Math.max(22, Math.min(LW - 22, X(d.x))), Y(d.y) - 15, 5.5, "#ffffff", "center", 800);
-    }
-  } else {
-    for (const d of P.def) if (d.human) tag("YOU", X(d.x), Y(d.y) + 8, GOLD);
-    if (g.mode === "call") for (const d of P.def) if (!d.human && d.name && on(d.y)) text(d.name.toUpperCase(), X(d.x), Y(d.y) + 7, 5.5, "rgba(255,255,255,.9)", "center", 800);
-  }
-  if (live && P.phase === "pocket" && !us && P.t < 0.8) text("HIKE!", LW / 2, LH / 2, 18, "#ffffff", "center", 800);
 }
 
 function frame(now) {
@@ -438,45 +363,39 @@ function frame(now) {
   if (!g || !cv || !cv.isConnected) return;
   raf = requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
-  if (S.hike && now >= S.hike) { S.hike = 0; E.snap(g); }
-  const before = g.mode;
-  E.tick(g, dt);
-  while (g.events.length) { const ev = g.events.shift(); showFlash((ev.by === "them" ? "VISITORS: " : "") + E.SPECIALS[ev.id].name.toUpperCase() + "!", ev.by === "us", 900); S.key = ""; }
-  const P = g.play, key = [g.mode, g.poss, P.phase, g.idx, g.drive.down, g.drive.phase, g.role, P.armed.fire, ...E.SPECIAL_IDS.map((id) => +E.canUse(g, id))].join("|");
-  if (key !== S.key) {
-    S.key = key; renderPanel();
-    if (before === "live" && g.mode === "dead") {
-      const r = g.result, word = r.kind === "down" && r.how === "out" ? "OUT OF BOUNDS" : r.end === "xp" ? (r.good ? "GOOD!" : "NO GOOD") : FLASH[r.kind];
-      showFlash(word, r.kind === "td" || r.good);
-    }
+  if (S.lookKey !== g.idx) { S.lookKey = g.idx; makeLooks(); }
+  const was = { mode: g.mode, phase: g.play.phase };
+  if (!S.paused) {
+    if (S.hike && now >= S.hike) { S.hike = 0; E.snap(g); }
+    keysToInput(g);
+    E.tick(g, dt);
   }
-  if (S.flash && now > S.flash) { S.flash = null; $("flash").hidden = true; }
+  react(g, was);
+  const P = g.play, key = [g.mode, g.poss, P.phase, g.idx, g.drive.down, g.drive.phase, g.role, P.armed.fire, S.auto, S.tips, ...E.SPECIAL_IDS.map((id) => +E.canUse(g, id))].join("|");
+  if (key !== S.key) { S.key = key; renderPanel(); }
   if (g.mode === "live" && P.phase === "pocket") $("clock-bar").style.width = Math.max(0, 100 * (1 - P.t / E.RULES.CLOCK)) + "%";
-  const want = camTarget();
-  S.cam += (want - S.cam) * Math.min(1, dt * (g.mode === "call" ? 5 : 7));
-  if (Math.abs(want - S.cam) < 0.02) S.cam = want;
-  drawField(); drawRoutes(); drawPlayers(now / 1000);
-  c.imageSmoothingEnabled = false;
-  c.drawImage(buf, 0, 0, LW, LH, 0, 0, LW * K, LH * K);
-  drawLabels();
+  view.draw(S, now / 1000, S.paused ? 0 : dt, fresh);
+  fresh = false;
 }
 
 // ---- Final whistle ----
 async function finish() {
   const g = S.g, r = E.summary(g);
-  cancelAnimationFrame(raf); S.g = null;
+  cancelAnimationFrame(raf); S.g = null; S.looks = null;
+  Snd.musicStop(); Snd.sfx("whistleLong"); setTimeout(() => Snd.sfx(r.result), 500);
   const head = r.result === "win" ? "Rams win" : r.result === "loss" ? "Visitors win" : "It's a tie";
   const stat = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
   S.root.innerHTML = `<div class="home final">
-    <header class="top"><a class="exit" href="/">&larr; Team site</a></header>
-    <div class="title"><img src="/rams.webp" alt=""><div><p class="over">Final score</p><h1>${head}</h1><p class="scoreline">Rams ${r.us} <i>:</i> ${r.them} Visitors</p></div></div>
+    <header class="top">${TEAM_SITE}</header>
+    <div class="title">${logoImg}<div><p class="over">Final score</p><h1>${head}</h1><p class="scoreline">Rams ${r.us} <i>:</i> ${r.them} Visitors</p></div></div>
     <section class="card"><h2>Your game</h2><div class="stats">
       ${stat(`${r.comp}/${r.att}`, "Passes completed")}${stat(r.att ? Math.round((100 * r.comp) / r.att) + "%" : "0%", "Completion rate")}${stat(r.yds, "Passing yards")}
       ${stat(r.td, "Touchdowns")}${stat(r.int, "Interceptions thrown")}${stat(r.pulls, "Flags you pulled")}${stat(r.sacks, "Quarterback flags")}${stat(r.picks, "Your interceptions")}${stat(r.breakups, "Passes knocked down")}</div>
       <p class="quiet" id="save-note">Saving your result…</p>
-      <button type="button" class="btn solid big" id="again">Play again</button></section>
+      <button type="button" class="btn solid big" id="again">Play again</button>
+      <button type="button" class="btn" id="home">Change player or look</button></section>
     <section class="card"><h2>Leaderboard</h2><div id="board">${boardHtml(S.board)}</div></section></div>`;
-  $("again").onclick = play;
+  $("again").onclick = play; $("home").onclick = home;
   window.scrollTo(0, 0);
   if (S.board && S.board.canSave === false) { $("save-note").textContent = "Guests can play, but their results are not saved on the leaderboard."; return; }
   try {
@@ -485,7 +404,7 @@ async function finish() {
     const me = S.board.me;
     $("save-note").textContent = me ? `Saved. Your record is ${record(me)}${me.place ? `, number ${me.place} on the board` : ""}.` : "Saved.";
   } catch (err) {
-    $("save-note").textContent = `This result was not saved. ${err.message}`;
+    if ($("save-note")) $("save-note").textContent = `This result was not saved. ${err.message}`;
   }
   if ($("board")) $("board").innerHTML = boardHtml(S.board);
 }
