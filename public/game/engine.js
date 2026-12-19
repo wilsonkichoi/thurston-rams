@@ -31,17 +31,26 @@ const AUTO = { open: 2.8, deep: 0.12 };
 // ---- Special moves ----
 // Video-game extras on top of the real rules. Each team gets each move once a game.
 // side "o": for the team with the ball. side "d": for the defense.
+// They are meant to feel like superpowers: each one changes the play, not just nudges it.
 export const SPECIALS = {
-  fire: { name: "Fire Pass", side: "o", what: "A flaming spiral. Nobody can intercept it or knock it down." },
-  pump: { name: "Pump Fake", side: "o", what: "Fake the throw. The coverage freezes for a second." },
-  turbo: { name: "Turbo", side: "o", what: "After the catch, a burst of speed." },
-  dash: { name: "Flag Dash", side: "d", what: "Your defender sprints and reaches further for the flag." },
-  freeze: { name: "Freeze", side: "d", what: "Their receivers stop dead for a second." },
-  read: { name: "Eagle Eye", side: "d", what: "See who the quarterback is going to throw to." },
+  fire: { name: "Fire Pass", side: "o", when: "Before the throw: tap it, then throw",
+    what: "A flaming rocket of a pass. Nobody can intercept it or knock it down, it reaches anywhere on the field, and the blast knocks the defenders near the catch off their feet." },
+  pump: { name: "Pump Fake", side: "o", when: "After the snap, before the throw",
+    what: "Fake the throw. Every defender bites, the rusher too, and stands still for 2 seconds." },
+  turbo: { name: "Turbo", side: "o", when: "After the catch",
+    what: "3 seconds of super speed, and nobody can pull her flag: defenders who reach her bounce off and fall down." },
+  dash: { name: "Flag Dash", side: "d", when: "Any time during the play",
+    what: "Your defender rockets toward your finger at more than double speed and reaches much further for the flag." },
+  freeze: { name: "Freeze", side: "d", when: "After the snap, before the throw",
+    what: "Their receivers are frozen solid for 2 seconds while your defense keeps moving." },
+  read: { name: "Eagle Eye", side: "d", when: "Before the throw",
+    what: "See who the quarterback will throw to, and your whole defense jumps the pass the moment she throws." },
 };
 export const SPECIAL_IDS = Object.keys(SPECIALS);
 const charges = () => Object.fromEntries(SPECIAL_IDS.map((id) => [id, 1]));
-const FX = { pump: 1.2, turbo: 1.6, dash: 0.9, freeze: 1.0 }; // how long each lasts, in seconds
+const FX = { pump: 2.0, turbo: 3.0, dash: 1.5, freeze: 2.0, stun: 1.2, blast: 4 }; // how long each lasts, in seconds
+// stun: how long a defender stays down after bouncing off a Turbo runner or a Fire Pass; blast: that pass's reach in yards.
+const BOOST = { turbo: 1.9, dash: 2.4, dashReach: 2.5, jump: 1.6 }; // how much faster, or further, a move makes you
 
 // Small seeded random number generator, so a game can be replayed in the tests.
 export function rng(seed) {
@@ -146,6 +155,18 @@ export function goodRoutes(look, deep) {
   return out;
 }
 export const lookWords = (look) => `${look.press ? "up close" : "backed off"}${look.shade < 0 ? ", on her inside" : look.shade > 0 ? ", on her outside" : ""}`;
+
+// Made-up players for anyone who isn't signed in as a team member. The real roster is only sent to members,
+// so a visitor plays with ordinary-sounding names picked at random from these lists, a new team every visit.
+const FIRST = ["Emma", "Olivia", "Ava", "Sophia", "Mia", "Chloe", "Lily", "Grace", "Hannah", "Zoe", "Nora", "Ella",
+  "Maya", "Leah", "Ruby", "Claire", "Audrey", "Natalie", "Julia", "Sadie", "Paige", "Brooke", "Kate", "Riley"];
+const LAST = ["Carter", "Bennett", "Hughes", "Morgan", "Foster", "Parker", "Reed", "Collins", "Hayes", "Brooks", "Ward",
+  "Sullivan", "Price", "Coleman", "Russell", "Jenkins", "Perry", "Powell", "Long", "Patterson", "Barnes", "Fisher"];
+export function madeUpRoster(n = 8, rand = Math.random) {
+  const take = (list) => list.map((v) => [rand(), v]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  const first = take(FIRST), last = take(LAST), nums = take(Array.from({ length: 40 }, (_, i) => i + 1));
+  return Array.from({ length: n }, (_, i) => ({ id: "demo-" + (i + 1), first: first[i], last: last[i], n: nums[i], you: false }));
+}
 
 // ---- A game ----
 const ORD = ["1st", "2nd", "3rd", "4th"];
@@ -344,7 +365,7 @@ export function useSpecial(g, id) {
   if (id === "turbo") P.fx.turbo = P.tRun + FX.turbo;
   if (id === "dash") { P.fx.dash = P.t + FX.dash; P.fx.dasher = P.def.find((d) => d.human); }
   if (id === "freeze") { P.fx.freezeFrom = P.t; P.fx.freeze = P.t + FX.freeze; }
-  if (id === "read") { P.armed.read = true; lockRead(g); }
+  if (id === "read") { P.armed.read = true; P.fx.jump = true; lockRead(g); }
   return true;
 }
 
@@ -376,7 +397,9 @@ function seen(P, o, react, shade = 0) {
 }
 
 // How close she has to get to pull a flag. Flag Dash reaches further.
-const reach = (P, d) => (P.fx.dasher === d && P.t < P.fx.dash ? PULL * 2 : PULL);
+const reach = (P, d) => (P.fx.dasher === d && P.t < P.fx.dash ? PULL * BOOST.dashReach : PULL);
+// Knocked down by Turbo or a Fire Pass: she can't move or pull a flag for a moment.
+const down = (P, d) => P.t < (d.stun || 0);
 
 function coverTarget(g, d, T) {
   const P = g.play, o = P.off[d.cover], s = seen(P, o, T.react, d.look.shade), sx = o.side * d.look.shade;
@@ -410,6 +433,7 @@ function step(g) {
   // Defense.
   const ballTo = P.phase === "air" ? P.ball.to : null, c = P.carrier;
   for (const d of P.def) {
+    if (down(P, d)) { d.vx = d.vy = 0; continue; }
     let tx, ty, max;
     if (d.human && g.input.move) { tx = g.input.move.x; ty = g.input.move.y; max = V.human; }
     else {
@@ -439,16 +463,16 @@ function step(g) {
       }
     }
     // Pump Fake: the coverage bites and stands still. Your own defender never has to.
-    if (P.t < fx.pump && !d.human && !c && (d.role !== "R" || !d.rush)) { d.vx = d.vy = 0; continue; }
-    if (fx.jump && ballTo) max *= 1.4;
+    if (P.t < fx.pump && !d.human && !c) { d.vx = d.vy = 0; continue; }
+    if (fx.jump && ballTo) max *= BOOST.jump;
     const dashing = fx.dasher === d && P.t < fx.dash;
-    moveToward(d, tx, clamp(ty, 0.5, FIELD.L - 0.5), dashing ? max * 2 : max, dashing ? 200 : ACCEL);
+    moveToward(d, tx, clamp(ty, 0.5, FIELD.L - 0.5), dashing ? max * BOOST.dash : max, dashing ? 200 : ACCEL);
   }
 
   if (P.phase === "pocket") {
-    const rusher = P.def.reduce((a, b) => (dist(b, qb) < dist(a, qb) ? b : a));
+    const up = P.def.filter((d) => !down(P, d)), rusher = (up.length ? up : P.def).reduce((a, b) => (dist(b, qb) < dist(a, qb) ? b : a));
     const gap = dist(rusher, qb);
-    if (gap < reach(P, rusher)) { P.puller = rusher; return finish(g, "sack"); }
+    if (gap < reach(P, rusher) && !down(P, rusher)) { P.puller = rusher; return finish(g, "sack"); }
     if (P.t >= RULES.CLOCK) return finish(g, "clock");
     if (!us) cpuQuarterback(g, rusher, gap);
     else yourQuarterback(g, rusher, gap);
@@ -513,7 +537,7 @@ function resolveCatch(g) {
   // A defender you steer yourself reaches a little further; a rushed throw is a little off.
   const d = sep - (near.human ? 0.6 : 0) - (b.hurried ? 0.9 : 0), r = R();
   let out = "catch";
-  if (b.fire) out = b.len > MAX_THROW * 1.25 ? "long" : "catch";
+  if (b.fire) out = "catch";
   else if (b.len > MAX_THROW) out = "long";
   else if (d < 0.9) out = r < 0.34 ? "int" : r < 0.86 ? "breakup" : "catch";
   else if (d < 1.7) out = r < 0.07 ? "int" : r < 0.52 ? "breakup" : "catch";
@@ -522,6 +546,8 @@ function resolveCatch(g) {
   if (out !== "catch") return finish(g, "incomplete", out);
   P.carrier = o; P.catchY = o.y; P.phase = "run"; P.tRun = 0;
   o.vx = o.vy = 0;
+  // Fire Pass: the blast where it lands knocks the defenders around her off their feet.
+  if (b.fire) for (const z of P.def) if (dist(z, b.to) < FX.blast) { z.stun = P.t + FX.stun; P.fx.knocked = (P.fx.knocked || 0) + 1; }
   if (o.y >= FIELD.GOAL) return finish(g, "td");
   if (g.poss === "them" && P.plan.turbo && g.specials.them.turbo > 0) { spend(g, "them", "turbo"); P.fx.turbo = FX.turbo; }
 }
@@ -539,7 +565,7 @@ function runCarrier(g) {
     if (ahead && !us) dx = (c.x >= ahead.x ? 1 : -1) * 0.9;
     if (c.x < 3) dx = 0.6; if (c.x > 27) dx = -0.6;
   }
-  const len = Math.hypot(dx, dy), sp = V.carry * Math.min(1, 0.3 + P.tRun / 0.45) * (P.tRun < P.fx.turbo ? 1.55 : 1);
+  const len = Math.hypot(dx, dy), sp = V.carry * Math.min(1, 0.3 + P.tRun / 0.45) * (P.tRun < P.fx.turbo ? BOOST.turbo : 1);
   // Their Flag Dash: the closest chaser goes for it once she is near.
   if (us && P.plan.dash && g.specials.them.dash > 0) {
     const near = P.def.reduce((a, z) => (dist(z, c) < dist(a, c) ? z : a));
@@ -549,7 +575,13 @@ function runCarrier(g) {
   c.x += c.vx * STEP; c.y += c.vy * STEP;
   if (c.y >= FIELD.GOAL) return finish(g, "td");
   if (c.x < 0.3 || c.x > FIELD.W - 0.3) return finish(g, "down", "out");
-  for (const d of P.def) if (dist(d, c) < reach(P, d)) { P.puller = d; return finish(g, "down", "flag"); }
+  const turbo = P.tRun < P.fx.turbo;
+  for (const d of P.def) {
+    if (down(P, d) || dist(d, c) >= reach(P, d)) continue;
+    // Turbo: nobody can pull her flag. A defender who gets to her bounces off and falls down.
+    if (turbo) { d.stun = P.t + FX.stun; P.fx.knocked = (P.fx.knocked || 0) + 1; continue; }
+    P.puller = d; return finish(g, "down", "flag");
+  }
   if (P.tRun > 15) finish(g, "down", "flag");
 }
 

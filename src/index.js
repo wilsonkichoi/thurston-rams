@@ -73,16 +73,11 @@ async function handle(request, env, url, user) {
     // Public pages, script and logo. Nothing private lives in ./public.
     if (!path.startsWith("/api/") && !path.startsWith("/photos/")) {
       if (method !== "GET" && method !== "HEAD") return new Response("Method not allowed", { status: 405 });
-      // The game itself (public/game/) is for signed-in team members, like the Squad. The page that
-      // opens it (play.html) is public and only says "sign in".
-      const gated = isGamePath(path);
-      if (gated) {
-        if (!user) return new Response("Please sign in", { status: 401, headers: { "cache-control": "no-store" } });
-        if (!(await roleOf(env, user.email)).member) return new Response("This email isn't on the team's invite list", { status: 403, headers: { "cache-control": "no-store" } });
-      }
+      // The game (play.html and public/game/) is public. It holds nothing about the team: the roster
+      // comes from /api/players, and only a signed-in member gets it. Everyone else plays with made-up names.
       const res = await env.ASSETS.fetch(request);
       const out = new Response(res.body, res);
-      out.headers.set("cache-control", gated ? "private, no-cache" : "no-cache");
+      out.headers.set("cache-control", "no-cache");
       return out;
     }
 
@@ -383,13 +378,6 @@ function looksLike(b, type) {
   if (type === "image/png") return at([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   if (type === "image/webp") return at([0x52, 0x49, 0x46, 0x46]) && at([0x57, 0x45, 0x42, 0x50], 8);
   return false;
-}
-
-// Anything under /game/, however the address is spelled or encoded.
-function isGamePath(path) {
-  let p = path;
-  try { p = decodeURIComponent(path); } catch { return true; }
-  return /(^|[\/\\])game[\/\\]/i.test(p);
 }
 
 const notFound = () => new Response("Not found", { status: 404 });

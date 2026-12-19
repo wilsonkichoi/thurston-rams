@@ -34,7 +34,13 @@ try { S.look = JSON.parse(store("rams-drive-look") || "null"); } catch {}
 if (!S.look || typeof S.look !== "object") S.look = { skin: Math.floor(Math.random() * A.SKINS.length), hair: Math.floor(Math.random() * 5), style: Math.floor(Math.random() * A.STYLES.length) };
 
 export async function start(root, me) {
-  S.root = root; S.me = me;
+  S.root = root; S.me = me || {};
+  S.visitor = !S.me.member;
+  if (S.visitor) {
+    S.roster = E.madeUpRoster(); S.board = null;
+    S.qbId = S.roster[0].id;
+    return home();
+  }
   root.innerHTML = '<div class="gate"><p>Loading the roster…</p></div>';
   try {
     const d = await api("/api/players");
@@ -45,6 +51,10 @@ export async function start(root, me) {
   S.qbId = (you || S.roster.find((p) => p.id === saved) || S.roster[0] || {}).id || "";
   home();
 }
+// What a visitor sees where the leaderboard would be.
+const visitorNote = () => !S.me.loginReady ? '<p class="quiet">You are playing with made-up players. The team\'s own squad and leaderboard are for Rams families.</p>'
+  : S.me.signedIn ? `<p class="quiet">You're signed in, but your email isn't on the team's invite list yet, so you are playing with made-up players. Ask Coach to add it to play with the squad and get on the leaderboard.</p>`
+  : '<p class="quiet">You are playing with made-up players. Rams families: <a href="/#play-signin">sign in</a> to play with our own squad and get on the leaderboard.</p>';
 
 // ---- Leaderboard ----
 const record = (r) => `${r.w}-${r.l}${r.t ? "-" + r.t : ""}`;
@@ -58,12 +68,57 @@ const boardHtml = (b) => {
 
 // ---- Start screen ----
 const HOW = `<ol class="how">
-  <li><b>Pick the routes.</b> Tap a name and choose where she runs. Her defender is <b>backed off? Throw short. Up close? Run past her.</b></li>
-  <li><b>Snap the ball.</b> Auto QB throws to the first receiver who gets open. Or tap a name to throw to her yourself.</li>
-  <li><b>After the catch,</b> press and hold where she should run.</li>
-  <li><b>On defense,</b> press and hold where you want to go. Reach the girl with the ball to pull her flag.</li>
+  <li><b>Pick the routes.</b> Before the snap, tap a name under the field and choose where she runs. Her defender is <b>backed off? Throw short. Up close? Run past her.</b></li>
+  <li><b>Snap, then throw.</b> After the snap the names turn into throw buttons: <b>tap a name to throw to her</b>. Auto QB, on to start, also throws to the first open receiver by herself.</li>
+  <li><b>After the catch,</b> press and hold on the field where she should run, and slide your finger to steer.</li>
+  <li><b>On defense,</b> press and hold on the field and your defender runs there. Reach the girl with the ball to pull her flag.</li>
   <li><b>Special moves</b> are the glowing gold buttons at the bottom of the field. Tap one when it glows. Each works <b>once a game</b>.</li></ol>`;
-const MORE = `<p class="quiet">Want to throw every pass yourself? Switch Auto QB off, next to the Snap button. Then you can also drag the quarterback around behind the line to get away from the rusher.</p>`;
+const MORE = `<p class="quiet">Want to throw every pass yourself? Switch Auto QB off, next to the Snap button. You can also drag the quarterback around behind the line to get away from the rusher.</p>`;
+
+// The step-by-step tutorial: shown before the first game on this phone, and any time from the start screen
+// or the Menu.
+const moveRow = (id) => `<div class="tut-move"><img src="${A.icon(id)}" alt="" width="32" height="32"><p><b>${E.SPECIALS[id].name}</b> <i>${E.SPECIALS[id].when}</i><br>${E.SPECIALS[id].what}</p></div>`;
+const TUTORIAL = [
+  { title: "Your team has the ball", body: `<p>You are the <b>quarterback</b>, in the gold ring. Your four receivers stand on the line, each in her own colour, and their names are the four buttons under the field.</p>
+    <p><b>Before the snap, tap a name</b> (or tap her on the field) and pick the route she runs.</p>
+    <p class="tut-tip">Look at her defender first. <b>Backed off? Throw short. Up close? Run past her.</b> With Tips on, the routes that beat her defender say <em>Coach's pick</em>.</p>` },
+  { title: "Snap and throw", body: `<p>Tap <b>Snap the ball</b>. The name buttons turn into big throw buttons: <b>tap a name to throw to her</b>. Tapping a receiver on the field throws to her too.</p>
+    <p>You have <b>7 seconds</b> before the play is over, and a rusher is coming.</p>
+    <p class="tut-tip"><b>Auto QB</b> is on to start: your quarterback dodges the rusher and throws to the first open receiver by herself, so good routes do the work. Switch it off next to the Snap button to throw every pass yourself.</p>` },
+  { title: "Run after the catch", body: `<p>Once she catches it, <b>press and hold on the field where she should run</b>, and slide your finger to steer. A quick tap only points her for a moment: keep your finger down.</p>
+    <p>Cut away from the defenders. Let go and she runs straight up the field.</p>
+    <p class="tut-tip">Cross midfield in 4 downs, then you have 3 plays to score.</p>` },
+  { title: "Play defense", body: `<p>When the Visitors have the ball, pick your job, <b>Safety</b> or <b>Rusher</b>, and tap <b>Ready</b>.</p>
+    <p>Then <b>press and hold on the field</b>: your defender, in the gold ring, runs to your finger. Run to the ball when it's thrown to knock it down or catch it, or reach the girl with the ball to <b>pull her flag</b>.</p>` },
+  { title: "Special moves", body: `<p>Each team gets each move <b>once a game</b>. A button at the bottom of the field <b>glows gold</b> when you can use it right now. The Visitors have the same six, so watch out.</p>
+    <h4>On offense</h4>${["fire", "pump", "turbo"].map(moveRow).join("")}
+    <h4>On defense</h4>${["dash", "freeze", "read"].map(moveRow).join("")}` },
+];
+function openTutorial(onClose = () => {}) {
+  const old = $("tut"); if (old) old.remove();
+  const el = document.createElement("div");
+  el.className = "tut"; el.id = "tut";
+  let at = 0;
+  const show = () => {
+    const st = TUTORIAL[at], lastStep = at === TUTORIAL.length - 1;
+    el.innerHTML = `<div class="tut-in" role="dialog" aria-modal="true" aria-labelledby="tut-h">
+      <div class="sheet-top"><span class="tut-step">How to play · ${at + 1} of ${TUTORIAL.length}</span><button type="button" class="ghost" data-tut="close">Skip</button></div>
+      <h3 id="tut-h">${st.title}</h3><div class="tut-body">${st.body}</div>
+      <div class="tut-dots" aria-hidden="true">${TUTORIAL.map((_, i) => `<i${i === at ? ' class="on"' : ""}></i>`).join("")}</div>
+      <div class="tut-nav">${at ? '<button type="button" class="btn" data-tut="back">Back</button>' : "<span></span>"}<button type="button" class="btn solid" data-tut="${lastStep ? "close" : "next"}">${lastStep ? "Let's play" : "Next"}</button></div></div>`;
+    const go = el.querySelector('[data-tut="next"], [data-tut="close"].solid'); if (go) go.focus();
+  };
+  el.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-tut]"); if (!t) return;
+    Snd.sfx("tap");
+    if (t.dataset.tut === "next") { at++; show(); }
+    else if (t.dataset.tut === "back") { at--; show(); }
+    else { el.remove(); store("rams-drive-help", "seen"); onClose(); }
+  });
+  document.body.appendChild(el);
+  show();
+}
+
 const RULES_HTML = `<ol class="how">
   <li>A game is <b>3 drives for each team</b>. Every drive starts on the offense's own 5-yard line.</li>
   <li><b>4 downs to cross midfield, then 3 plays to score.</b></li>
@@ -83,12 +138,12 @@ function home() {
         <div class="lookpick">${pick("l-style", "Hair", A.STYLE_NAMES, S.look.style)}${pick("l-hair", "Hair colour", A.HAIR_NAMES, S.look.hair)}${pick("l-skin", "Skin tone", A.SKINS.map((_, i) => "Tone " + (i + 1)), S.look.skin)}</div></div>
       <button type="button" class="btn solid big" id="go">Play a game</button>
       <p class="quiet">The game has music and sound. You can switch it off in the Menu.</p>
-      ${S.board && S.board.canSave === false ? '<p class="quiet">Guests can play, but their results are not saved on the leaderboard.</p>' : ""}
+      ${S.visitor ? visitorNote() : S.board && S.board.canSave === false ? '<p class="quiet">Guests can play, but their results are not saved on the leaderboard.</p>' : ""}
     </section>
-    <section class="card"><h2>How to play</h2>${HOW}${MORE}</section>
+    <section class="card"><h2>How to play</h2>${HOW}${MORE}<button type="button" class="btn" id="tutorial">Show me step by step</button></section>
     <section class="card"><h2>The rules</h2>${RULES_HTML}
       <div class="moves">${E.SPECIAL_IDS.map((id) => `<p><b>${E.SPECIALS[id].name}</b> <i>${E.SPECIALS[id].side === "o" ? "offense" : "defense"}</i><br>${E.SPECIALS[id].what}</p>`).join("")}</div></section>
-    <section class="card"><h2>Leaderboard</h2>${boardHtml(S.board)}</section>
+    ${S.visitor ? "" : `<section class="card"><h2>Leaderboard</h2>${boardHtml(S.board)}</section>`}
   </div>`;
   const qb = $("qb");
   const drawLook = () => {
@@ -100,6 +155,7 @@ function home() {
   for (const k of ["style", "hair", "skin"]) $("l-" + k).onchange = (e) => { S.look[k] = +e.target.value; store("rams-drive-look", JSON.stringify(S.look)); drawLook(); };
   drawLook();
   $("go").onclick = play;
+  $("tutorial").onclick = () => { Snd.unlock(); openTutorial(); };
 }
 
 // ---- Game screen ----
@@ -143,7 +199,7 @@ function play() {
   last = performance.now();
   cancelAnimationFrame(raf);
   raf = requestAnimationFrame(frame);
-  if (store("rams-drive-help") !== "seen") { store("rams-drive-help", "seen"); openMenu(true); }
+  if (store("rams-drive-help") !== "seen") { S.paused = true; openTutorial(resume); }
 }
 
 function resize() {
@@ -228,22 +284,24 @@ function setAuto(on) {
 }
 
 // ---- Menu: sound, tips, Auto QB, how to play, quit. The game waits while it is open. ----
-function openMenu(first = false) {
+const resume = () => { S.paused = false; last = performance.now(); };
+function openMenu() {
   S.paused = true;
   const sw = (id, name, on, what) => `<button type="button" class="switch" id="${id}" role="switch" aria-checked="${on}"><span><b>${name}</b><small>${what}</small></span><i>${on ? "On" : "Off"}</i></button>`;
-  $("sheet").innerHTML = `<div class="sheet-in menu-in" role="dialog" aria-label="${first ? "How to play" : "Menu"}">
-    <div class="sheet-top"><h3>${first ? "How to play" : "Menu"}</h3><button type="button" class="ghost" data-close>Close</button></div>
-    ${first ? "" : `<div class="switches">${sw("m-sound", "Sound", Snd.soundOn(), "Music and sound effects")}${sw("m-auto", "Auto QB", S.auto, "She dodges and throws by herself")}${sw("m-tips", "Tips", S.tips, "Coach's reads and hints")}</div><h3 class="sub">How to play</h3>`}
+  $("sheet").innerHTML = `<div class="sheet-in menu-in" role="dialog" aria-label="Menu">
+    <div class="sheet-top"><h3>Menu</h3><button type="button" class="ghost" data-close>Close</button></div>
+    <div class="switches">${sw("m-sound", "Sound", Snd.soundOn(), "Music and sound effects")}${sw("m-auto", "Auto QB", S.auto, "She dodges and throws by herself")}${sw("m-tips", "Tips", S.tips, "Coach's reads and hints")}</div>
+    <h3 class="sub">How to play</h3>
     ${HOW}
-    <button type="button" class="btn solid big" data-close>${first ? "Got it" : "Back to the game"}</button>
-    ${first ? "" : `<a class="btn" href="${QUIT_HREF}" id="quit">Quit this game</a>`}</div>`;
+    <button type="button" class="btn" id="m-tut">Show me step by step</button>
+    <button type="button" class="btn solid big" data-close>Back to the game</button>
+    <a class="btn" href="${QUIT_HREF}" id="quit">Quit this game</a></div>`;
   $("sheet").hidden = false;
   const flipSw = (id, now) => { const b = $(id); b.setAttribute("aria-checked", now); b.querySelector("i").textContent = now ? "On" : "Off"; };
-  if (!first) {
-    $("m-sound").onclick = () => { Snd.setSound(!Snd.soundOn()); flipSw("m-sound", Snd.soundOn()); Snd.sfx("pick"); };
-    $("m-auto").onclick = () => { setAuto(!S.auto); flipSw("m-auto", S.auto); };
-    $("m-tips").onclick = () => { S.tips = !S.tips; store("rams-drive-tips", S.tips ? "on" : "off"); flipSw("m-tips", S.tips); S.key = ""; };
-  }
+  $("m-sound").onclick = () => { Snd.setSound(!Snd.soundOn()); flipSw("m-sound", Snd.soundOn()); Snd.sfx("pick"); };
+  $("m-auto").onclick = () => { setAuto(!S.auto); flipSw("m-auto", S.auto); };
+  $("m-tips").onclick = () => { S.tips = !S.tips; store("rams-drive-tips", S.tips ? "on" : "off"); flipSw("m-tips", S.tips); S.key = ""; };
+  $("m-tut").onclick = (e) => { e.stopPropagation(); $("sheet").hidden = true; openTutorial(resume); };
 }
 
 // ---- Route picker ----
@@ -278,7 +336,7 @@ function onSheet(e) {
   if (t && t.dataset.route) { E.setRoute(S.g, t.dataset.for, t.dataset.route); Snd.sfx("pick"); S.key = ""; }
   if (t && t.id === "quit") { Snd.musicStop(); return; }
   if (t && t.getAttribute("role") === "switch") return;
-  if (t || e.target === $("sheet")) { $("sheet").hidden = true; S.paused = false; last = performance.now(); }
+  if (t || e.target === $("sheet")) { $("sheet").hidden = true; resume(); }
 }
 
 // ---- Panel under the field: changes with what is happening ----
@@ -454,9 +512,10 @@ async function finish() {
       <p class="quiet" id="save-note">Saving your result…</p>
       <button type="button" class="btn solid big" id="again">Play again</button>
       <button type="button" class="btn" id="home">Change player or look</button></section>
-    <section class="card"><h2>Leaderboard</h2><div id="board">${boardHtml(S.board)}</div></section></div>`;
+    ${S.visitor ? "" : `<section class="card"><h2>Leaderboard</h2><div id="board">${boardHtml(S.board)}</div></section>`}</div>`;
   $("again").onclick = play; $("home").onclick = home;
   window.scrollTo(0, 0);
+  if (S.visitor) { $("save-note").outerHTML = visitorNote(); return; }
   if (S.board && S.board.canSave === false) { $("save-note").textContent = "Guests can play, but their results are not saved on the leaderboard."; return; }
   try {
     const { breakups, result, ...body } = r;

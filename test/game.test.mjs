@@ -387,6 +387,45 @@ test("Freeze stops their receivers, Eagle Eye shows the target, Flag Dash closes
   assert.equal(g.specials.us.dash, 0);
 });
 
+test("special moves are superpowers: Turbo can't be stopped, Fire Pass flattens the coverage, Pump and Freeze last 2 seconds", () => {
+  // Turbo: a defender standing right in her path does not get the flag. She bounces off and falls down.
+  let stopped = 0, broke = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const { g, go } = onePlay({ seed, look: { press: true, shade: 1 }, deep: true, routes: { X: "slant" }, target: "X", at: 0.9 });
+    let wall = false;
+    go((g) => {
+      const P = g.play;
+      if (P.phase !== "run") return;
+      E.useSpecial(g, "turbo");
+      // Put the safety straight in front of her, every step, until Turbo runs out.
+      if (P.tRun < 2.5 && !wall) { const s = P.def.find((d) => d.role === "S"); s.x = P.carrier.x; s.y = P.carrier.y + 0.5; wall = true; }
+    });
+    if (g.result.kind === "down" && g.result.how === "flag" && g.play.tRun < 2.9) stopped++;
+    if (g.play.fx.knocked) broke++;
+  }
+  assert.equal(stopped, 0, "nobody pulls her flag while Turbo is on");
+  assert.ok(broke >= 15, `defenders bounced off in ${broke} of 20 plays`);
+  // Fire Pass: the defenders around the catch are knocked down, so she has room to run.
+  const fired = onePlay({ seed: 3, look: { press: true, shade: 0 }, routes: { X: "hitch" }, target: "X", at: 1.3 });
+  E.useSpecial(fired.g, "fire");
+  let knocked = -1;
+  fired.go((g) => { if (g.play.phase === "run" && knocked < 0) knocked = g.play.fx.knocked || 0; });
+  assert.ok(knocked >= 1, "the blast knocked her defender down");
+  // A Fire Pass reaches anywhere: no throw is too far for it.
+  const far = onePlay({ seed: 2, look: { press: false, shade: 0 }, deep: false, routes: { Z: "go" }, target: "Z", at: 2.6 });
+  E.useSpecial(far.g, "fire");
+  far.go();
+  assert.notEqual(far.g.result.how, "long");
+  // Pump Fake: everyone bites for 2 seconds, the rusher too.
+  const pf = onePlay({ seed: 4, target: null });
+  E.snap(pf.g);
+  for (let n = 0; n < 12; n++) E.tick(pf.g, E.STEP);
+  assert.equal(E.useSpecial(pf.g, "pump"), true);
+  const rusher = pf.g.play.def.find((d) => d.role === "R"), from = [rusher.x, rusher.y];
+  for (let n = 0; n < 110; n++) E.tick(pf.g, E.STEP);
+  assert.deepEqual([rusher.x, rusher.y], from, "the rusher stood still for almost 2 seconds");
+});
+
 test("the Visitors use their special moves too, and say so", () => {
   const used = new Set();
   for (let seed = 1; seed <= 30; seed++) {
@@ -415,37 +454,51 @@ const post = (b, body) => b.call("/api/game", { method: "POST", headers: { "cont
 // Let the next result in without waiting a minute.
 const rewind = (env) => { const d = JSON.parse(env.PHOTOS.dump("game/scores.json")); for (const p of Object.values(d.players)) p.last = new Date(Date.now() - 120000).toISOString(); env.PHOTOS.put("game/scores.json", JSON.stringify(d)); };
 
-test("the game page is public but empty; the game itself is only sent to signed-in team members", async () => {
+test("anyone can load the game; the roster and the leaderboard stay with signed-in team members", async () => {
   const env = makeEnv();
   invite(env, { "parent@example.com": {}, "guest@example.com": { type: "guest" } });
   const visitor = browser(worker, env);
-  for (const p of ["/play", "/play.html", "/play.js"]) assert.equal((await visitor.call(p)).status, 200, p);
-  for (const p of ["/game/engine.js", "/game/main.js", "/game/view.js", "/game/art.js", "/game/sound.js", "/GAME/engine.js", "/%67ame/engine.js", "/game%2Fengine.js", "//game/engine.js", "/x/../game/engine.js", "/game/"]) {
+  for (const p of ["/play", "/play.html", "/play.js", "/game/engine.js", "/game/main.js", "/game/view.js", "/game/art.js", "/game/sound.js"]) {
     const r = await visitor.call(p);
-    assert.equal(r.status, 401, p);
-    assert.doesNotMatch(await r.text(), /routePath|createGame/);
+    assert.equal(r.status, 200, p);
+    assert.match(r.headers.get("content-security-policy"), /script-src 'self'/);
   }
+  // Without signing in there is no roster and no leaderboard, and nothing can be saved.
+  assert.equal((await visitor.call("/api/players")).status, 401);
   assert.equal((await visitor.call("/api/game")).status, 401);
   assert.equal((await post(visitor, RESULT)).status, 401);
-  // Signed in at Cognito but not invited: still no game.
+  // Signed in at Cognito but not invited: the game, but still no roster or board.
   const stranger = browser(worker, env);
   stranger.jar.set("__Host-rams_id", await cognito.sign({ email: "stranger@example.com" }));
-  assert.equal((await stranger.call("/game/engine.js")).status, 403);
+  assert.equal((await stranger.call("/game/engine.js")).status, 200);
+  assert.equal((await stranger.call("/api/players")).status, 403);
   assert.equal((await stranger.call("/api/game")).status, 403);
   for (const who of ["parent@example.com", "guest@example.com", "coach@example.com"]) {
     const b = browser(worker, env);
     await b.signIn(cognito, who);
-    for (const p of ["/game/engine.js", "/game/main.js", "/game/view.js", "/game/art.js", "/game/sound.js"]) {
-      const r = await b.call(p);
-      assert.equal(r.status, 200, `${who} ${p}`);
-      assert.match(r.headers.get("cache-control"), /private/);
-      assert.match(r.headers.get("content-security-policy"), /script-src 'self'/);
-    }
+    assert.equal((await b.call("/api/game")).status, 200, who);
   }
-  // Nothing about the team in what the public can fetch.
-  for (const f of ["play.html", "play.js"]) {
+  // Nothing about the team in the game's files: the public gets them now.
+  for (const f of ["play.html", "play.js", "game/engine.js", "game/main.js", "game/view.js", "game/art.js", "game/sound.js"]) {
     const text = await readFile(new URL("../public/" + f, import.meta.url), "utf8");
-    assert.doesNotMatch(text, /\/api\/players|roster/i, f);
+    for (const p of SAMPLE_ROSTER) assert.doesNotMatch(text, new RegExp(`\\b${p.last}\\b`), f);
+    assert.doesNotMatch(text, /@(?!example\.com)[a-z0-9-]+\.[a-z]{2,}/i, f);
+  }
+});
+
+test("a visitor plays with made-up, ordinary names: no real roster, no codenames", async () => {
+  const src = await readFile(new URL("../public/game/main.js", import.meta.url), "utf8");
+  assert.match(src, /if \(S\.visitor\) \{\s*S\.roster = E\.madeUpRoster\(\)/, "a visitor never asks for the roster");
+  for (let seed = 1; seed <= 20; seed++) {
+    const team = E.madeUpRoster(8, E.rng(seed));
+    assert.equal(team.length, 8);
+    assert.equal(new Set(team.map((p) => p.first)).size, 8, "nobody's name twice");
+    for (const p of team) {
+      assert.match(p.first, /^[A-Z][a-z]+$/); assert.match(p.last, /^[A-Z][a-z]+$/);
+      assert.ok(Number.isInteger(p.n) && p.n >= 1 && p.n <= 40);
+    }
+    const g = E.createGame({ auto: false, seed, roster: team, qbId: team[0].id });
+    assert.equal(g.lineup[0].first, team[0].first, "she plays quarterback as the first made-up player");
   }
 });
 

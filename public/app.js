@@ -206,8 +206,8 @@ const drawAccount=()=>{
   $('foot-note').textContent=ME.signedIn?`Signed in as ${ME.email}. The squad and photos are for team families only.`:'The schedule is open to everyone. The squad and photos are for team families, after sign-in.';
   $('admin').hidden=!ME.admin;$('nav-coach').hidden=!ME.admin;
   $('guests').hidden=$('nav-guests').hidden=!hasGuests();
-  // The game (play.html) is for everyone who is invited.
-  $('nav-play').hidden=$('play-teaser').hidden=!ME.member;
+  // The game (play.html) is for everyone. Members play with the squad and get on the leaderboard.
+  if(ME.member)$('drive-who').textContent=ME.type==='guest'?'You play with our own squad. Guests can play, but their results are not saved on the leaderboard.':'You play with our own squad, and your results go on the team leaderboard.';
 };
 const start=async()=>{
   try{ME={...ME,...await api('/api/me')}}catch{}
