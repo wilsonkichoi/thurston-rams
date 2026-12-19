@@ -301,7 +301,11 @@ export function createView(cv, opt = {}) {
         c.fillStyle = GOLD; c.fillRect(ax - 3, ay - 5, 7, 7); for (let k = 0; k < 7; k++) c.fillRect(ax - 7 + k, ay + 2 + k, 15 - k * 2, 1);
       }
       // Pump Fake: the defenders who bit on it stand there seeing stars.
-      if (live && P.t < fx.pump && !e.offense && !p.human && (p.role !== "R" || !p.rush) && !P.carrier) {
+      // Knocked down by Turbo or a Fire Pass: the same stars, in red, until she gets up.
+      if (live && P.t < (p.stun || 0)) {
+        A.pixText(c, "X-X", sx + Math.round(Math.sin(t * 30 + p.x) * 1.5), head - 18, 2, "#ff6b61", "center", NAVY);
+        for (let n = 0; n < 3; n++) { const a = t * 9 + n * 2.1; c.fillStyle = n ? "#ffffff" : "#ffe45c"; c.fillRect(Math.round(sx + Math.cos(a) * s * 1.2), Math.round(head + 2 + Math.sin(a) * s * 0.35), 2, 2); }
+      } else if (live && P.t < fx.pump && !e.offense && !p.human && !P.carrier) {
         A.pixText(c, "?!", sx + Math.round(Math.sin(t * 30 + p.x) * 1.5), head - 18, 2, "#ffe45c", "center", NAVY);
         for (let n = 0; n < 3; n++) { const a = t * 7 + n * 2.1; c.fillStyle = n ? "#ffffff" : "#c9b3ff"; c.fillRect(Math.round(sx + Math.cos(a) * s * 1.2), Math.round(head + 2 + Math.sin(a) * s * 0.35), 2, 2); }
       }

@@ -112,9 +112,20 @@ nav .links a:hover,nav .links a:focus-visible{background:#ffffff1f;outline:none}
 .back .hint{margin-top:auto;font-size:13px;color:#5b4a00}
 @media(prefers-reduced-motion:reduce){.front svg{transition:none}html{scroll-behavior:auto}}
 
-.play-teaser{margin-top:28px;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between;border:2px solid #ffffff30;border-radius:16px;padding:18px 22px}
-.play-teaser h3{font-size:30px;font-weight:800;color:var(--gold)}
-.play-teaser p{margin:4px 0 0;color:#c6d3ea;max-width:52ch}
+/* the game */
+.drive{background:linear-gradient(160deg,#081633 0,#0f2a5c 60%,#123a7a 100%);color:#fff;border-top:4px solid var(--gold)}
+.drive .wrap{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);gap:24px 56px;align-items:center}
+.drive .kicker{margin:0 0 6px;color:var(--gold);font-weight:600;letter-spacing:.04em;text-transform:uppercase;font-size:14px}
+.drive h2{color:#fff}
+.drive p{color:#dbe5f7;font-size:18px;max-width:52ch;margin:14px 0 0}
+.drive .drive-who{font-size:15px;color:#a9b6cf}
+.drive .btn.solid{font-size:17px;min-height:50px;padding:0 26px}
+.drive-shot{display:block;justify-self:center;width:min(100%,340px);border-radius:22px;overflow:hidden;border:6px solid #000;box-shadow:0 24px 50px #0008,0 0 0 2px #ffffff30;transform:rotate(2deg);transition:transform .3s}
+.drive-shot:hover{transform:rotate(0) scale(1.02)}
+.drive-shot:focus-visible{outline:3px solid var(--gold);outline-offset:4px}
+.drive-shot img{display:block;width:100%;height:auto}
+@media(max-width:720px){.drive .wrap{grid-template-columns:1fr}.drive-shot{width:min(100%,300px)}}
+@media(prefers-reduced-motion:reduce){.drive-shot{transform:none;transition:none}}
 
 /* player profile */
 .profile[hidden],.main[hidden]{display:none}
@@ -317,7 +328,7 @@ footer p{margin:0;flex:1 1 260px}
   <div class="wrap">
     <a class="brand" href="#home" aria-label="Rams home"><img src="rams.webp" alt=""><b>Rams</b></a>
     <div class="links">
-      <a href="#home">Home</a><a href="#players">Squad</a><a href="#schedule">Schedule</a><a href="#photos">Photos</a><a href="/play" id="nav-play" hidden>Play</a><a href="#guests" id="nav-guests" hidden>Guests</a><a href="#admin" id="nav-coach" hidden>Coach</a>
+      <a href="#home">Home</a><a href="/play" id="nav-play">Play</a><a href="#players">Squad</a><a href="#schedule">Schedule</a><a href="#photos">Photos</a><a href="#guests" id="nav-guests" hidden>Guests</a><a href="#admin" id="nav-coach" hidden>Coach</a>
     </div>
     <span class="account" id="account"></span>
   </div>
@@ -336,15 +347,24 @@ footer p{margin:0;flex:1 1 260px}
 </header>
 
 
+<section class="band drive main" id="drive">
+  <div class="wrap">
+    <div class="drive-txt">
+      <p class="kicker">Our flag football game</p>
+      <h2>Rams Drive</h2>
+      <p>Call the routes, read the defense and pull the flag, on the same field and with the same rules as our league. Fire Pass, Turbo, Freeze and three more special moves, once a game each.</p>
+      <p class="drive-who" id="drive-who">Anyone can play, no sign-in needed. Rams families who sign in play with our own squad and get on the leaderboard.</p>
+      <div class="tools"><a class="btn solid" href="/play">Play Rams Drive</a></div>
+    </div>
+    <a class="drive-shot" href="/play" aria-label="Play Rams Drive"><img src="drive-shot.jpg" width="390" height="545" alt="Rams Drive on a phone: the Rams offense lined up on a pixel-art field with a crowd in the stands, and the special move buttons glowing gold"></a>
+  </div>
+</section>
+
 <section class="band players main" id="players">
   <div class="wrap">
     <h2>The squad</h2>
     <p class="intro" id="squad-intro" hidden>Tap a player to see her page.</p>
     <div id="squad"></div>
-    <div class="play-teaser" id="play-teaser" hidden>
-      <div><h3>Rams Drive</h3><p>Our flag football game. Call the routes, read the defense, pull the flag, and get on the leaderboard.</p></div>
-      <a class="btn solid" href="/play">Play</a>
-    </div>
   </div>
 </section>
 
