@@ -1,0 +1,50 @@
+{
+  // Cloudflare Worker for the Rams team site.
+  // `wrangler deploy` (run by GitHub Actions) creates or updates everything below.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "thurston-rams",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+
+  // Static site in ./public (public: schedule and team helper; no player names in it).
+  // The Worker code runs first for every request: it adds the security headers and
+  // guards the Squad, Photos and API routes.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+
+  // Free address: thurston-rams.<your-subdomain>.workers.dev
+  // To switch to your own domain later: set these two to false and uncomment "routes".
+  "workers_dev": true,
+  // Preview URLs (one per version) are not used: deploys go straight from main. Off = one less side door.
+  "preview_urls": false,
+  // "routes": [{ "pattern": "rams.example.com", "custom_domain": true }],
+
+  // Photo storage (private R2 bucket, created by the deploy workflow).
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "rams-photos" }],
+
+  // Sign-in (Amazon Cognito). The two values are outputs of the CloudFormation stack
+  // (aws/cognito.yaml, see DEPLOY.md). Neither is a secret. If they are empty,
+  // nobody can sign in, so the Squad and Photos stay closed.
+  "vars": {
+    "COGNITO_POOL_ID": "us-east-1_oqNP7MFEN",
+    "COGNITO_CLIENT_ID": "1dqsofblk09qoqrp9iqco096fg",
+    // Team helper model (Workers AI). See DEPLOY.md before changing it.
+    "CHAT_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+  },
+  // Coaches are kept in storage and managed on the site (Coach > Invite list).
+  // Emergency way back in: add a SECRET named ADMIN_EMAILS in the Cloudflare dashboard.
+
+  // Team helper (chatbot): Workers AI, free daily allowance, no API key.
+  "ai": { "binding": "AI" },
+  // At most 8 questions a minute per visitor.
+  // And at most 5 sign-in code requests a minute.
+  "ratelimits": [
+    { "name": "CHAT_LIMIT", "namespace_id": "1001", "simple": { "limit": 8, "period": 60 } },
+    { "name": "AUTH_LIMIT", "namespace_id": "1002", "simple": { "limit": 5, "period": 60 } }
+  ],
+
+  "observability": { "enabled": true }
+}

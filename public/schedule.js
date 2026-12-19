@@ -1,0 +1,11 @@
+// Places and schedule (Pacific time). Used by the page and by the team helper (chatbot).
+// Practices come from the team calendar, game days from the league calendar (Rams games only).
+export const PLACES={
+  lbhs:{name:'Laguna Beach High School',short:'Laguna Beach HS',addr:'625 Park Ave, Laguna Beach'},
+  totw:{name:'Top of the World Elementary',short:'Top of the World',addr:'Treetop Ln, Laguna Beach'},
+  thur:{name:'Thurston turf field',short:'Thurston turf',addr:'Thurston Middle School, Park Ave, Laguna Beach',extra:'Outdoor basketball court is the backup'}
+};
+// Practices. Each: [date, start, end, place]
+export const EVENTS=[["2026-12-19","10:30","12:00","lbhs"],["2026-12-23","17:00","18:30","lbhs"],["2026-12-26","10:30","12:00","lbhs"],["2027-01-02","10:30","12:00","lbhs"],["2027-01-05","15:30","16:45","totw"],["2027-01-06","15:30","16:45","thur"],["2027-01-09","10:30","12:00","lbhs"],["2027-01-16","10:30","12:00","lbhs"],["2027-01-19","15:30","16:45","totw"],["2027-01-20","15:30","16:45","thur"],["2027-01-23","10:30","12:00","lbhs"],["2027-01-27","15:30","16:45","thur"],["2027-01-30","10:30","12:00","lbhs"],["2027-02-02","15:30","16:45","totw"],["2027-02-03","15:30","16:45","thur"],["2027-02-06","10:30","12:00","lbhs"],["2027-02-09","15:30","16:45","totw"],["2027-02-10","15:30","16:45","thur"],["2027-02-13","10:30","12:00","lbhs"],["2027-02-16","15:30","16:45","totw"],["2027-02-17","15:30","16:45","thur"],["2027-02-20","10:30","12:00","lbhs"],["2027-02-23","15:30","16:45","totw"],["2027-02-24","15:30","16:45","thur"],["2027-02-27","10:30","12:00","lbhs"]];
+// Game days. Each: [date, start, end, opponent, field, address]
+export const GAMES=[["2027-01-10","14:30","15:30","@ Bengals","Guyer Field LBHS, Field 2","625 Park Ave, Laguna Beach"],["2027-01-17","14:30","15:30","vs 49ers","Guyer Field LBHS, Field 2","625 Park Ave, Laguna Beach"],["2027-01-24","14:30","15:30","vs Bucs","Guyer Field LBHS, Field 1","625 Park Ave, Laguna Beach"],["2027-01-31","14:30","15:30","@ Bengals","Guyer Field LBHS, Field 2","625 Park Ave, Laguna Beach"],["2027-02-07","14:30","15:30","@ 49ers","Guyer Field LBHS, Field 2","625 Park Ave, Laguna Beach"],["2027-02-13","14:30","15:30","vs Bucs","Guyer Field LBHS, Field 1","625 Park Ave, Laguna Beach"]];

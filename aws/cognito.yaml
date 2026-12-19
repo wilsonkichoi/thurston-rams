@@ -1,0 +1,95 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Sign-in for the Rams team site (Amazon Cognito). Creates a user pool and one app client.
+  People sign in on the site with their email address and a one-time code sent by email;
+  nobody chooses a password. Free for a team this size (first 10,000 monthly users).
+
+Parameters:
+  EmailCodes:
+    Type: String
+    Default: "on"
+    AllowedValues: ["on", "off"]
+    Description: >
+      "on" = returning users sign in with a one-time code by email. Leave on.
+  SenderEmail:
+    Type: String
+    Default: ""
+    Description: >
+      Optional. Leave empty to send sign-in emails with Cognito's built-in sender (about 50 a day).
+      To send through Amazon SES instead, put the "from" address here; AWS emails it a link to confirm,
+      and the address must be confirmed before this stack is updated a second time to use it.
+
+Conditions:
+  HasSender: !Not [!Equals [!Ref SenderEmail, ""]]
+  Codes: !Equals [!Ref EmailCodes, "on"]
+
+Resources:
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: thurston-rams
+      UserPoolTier: ESSENTIALS
+      UsernameAttributes: [email]
+      UsernameConfiguration:
+        CaseSensitive: false
+      AutoVerifiedAttributes: [email]
+      MfaConfiguration: "OFF"
+      Schema:
+        - Name: email
+          Required: true
+          Mutable: true
+      # The site signs people up itself, and only if the coach invited their address.
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireUppercase: false
+          RequireSymbols: false
+        # Cognito requires PASSWORD in this list. Nobody has a usable password: the site sets a
+        # random throwaway one at sign-up, and the app client below has no password sign-in flow.
+        SignInPolicy:
+          AllowedFirstAuthFactors: !If [Codes, [PASSWORD, EMAIL_OTP], [PASSWORD]]
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: Your Rams team site code
+        EmailMessage: "Your Rams team site code is {####}. It works for a few minutes. If you didn't ask for it, ignore this email."
+      EmailConfiguration: !If
+        - HasSender
+        - EmailSendingAccount: DEVELOPER
+          SourceArn: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SenderEmail}"
+          From: !Sub "Rams team site <${SenderEmail}>"
+        - EmailSendingAccount: COGNITO_DEFAULT
+
+  # The site itself. No client secret; no password sign-in flow.
+  Client:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: rams-site
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      # People stay signed in for the season; the site re-checks the invite list on every request.
+      IdTokenValidity: 12
+      AccessTokenValidity: 12
+      RefreshTokenValidity: 180
+      TokenValidityUnits:
+        IdToken: hours
+        AccessToken: hours
+        RefreshToken: days
+
+Outputs:
+  UserPoolId:
+    Description: Goes in wrangler.jsonc as COGNITO_POOL_ID
+    Value: !Ref UserPool
+  ClientId:
+    Description: Goes in wrangler.jsonc as COGNITO_CLIENT_ID
+    Value: !Ref Client

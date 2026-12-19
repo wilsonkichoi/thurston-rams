@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rams team site: how it fits together</title>
+<meta name="claude:search" content="An animated architecture diagram of a youth sports team website. Pick a flow such as opening the site, signing in with an emailed code, opening members-only pages, asking the chatbot, or deploying, and watch the data move between the browser, a Cloudflare Worker, storage, an AI model, Amazon Cognito and GitHub. Blue and gold system diagram with a step-by-step caption list.">
+<style>
+:root{color-scheme:light dark;
+--blue:#1f4fa0;--deep:#0f2a5c;--gold:#f2c81e;
+--bg:light-dark(#f6f8fc,#0b1730);--card:light-dark(#ffffff,#13254a);--ink:light-dark(#0f1a2e,#eef2fa);--mute:light-dark(#4a5873,#a9b6cf);--line:light-dark(#cfd8e8,#2a437a);
+--cf:light-dark(#fff4e6,#3a2a12);--cfline:light-dark(#f0a04b,#c47a2c);--aws:light-dark(#eef6ee,#14301c);--awsline:light-dark(#5aa469,#3f8a52);--gh:light-dark(#f0f0f5,#22263a);--ghline:light-dark(#8a8fa8,#6d7392)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1180px;margin:0 auto;padding:28px 20px 48px}
+h1{font-size:clamp(26px,4vw,38px);line-height:1.1;margin:0 0 6px}
+.lead{color:var(--mute);margin:0 0 20px;max-width:70ch}
+.flows{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.flows button{font:600 15px system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:999px;border:2px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.flows button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.flows button:focus-visible,.ctrl button:focus-visible,.steps button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
+@media(max-width:900px){.stage{grid-template-columns:1fr}}
+figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px;overflow-x:auto}
+svg{display:block;width:100%;min-width:640px;height:auto}
+figcaption{font-size:13px;color:var(--mute);padding:6px 8px 2px}
+.zone{stroke-width:1.5;stroke-dasharray:6 5}
+.zone.cf{fill:var(--cf);stroke:var(--cfline)}.zone.aws{fill:var(--aws);stroke:var(--awsline)}.zone.gh{fill:var(--gh);stroke:var(--ghline)}
+.zlabel{font-size:12px;font-weight:700;letter-spacing:.06em;fill:var(--mute);text-transform:uppercase}
+.node rect{fill:var(--card);stroke:var(--line);stroke-width:1.5;transition:stroke .2s,stroke-width .2s}
+.node text{fill:var(--ink);font-size:14px;font-weight:700;text-anchor:middle}
+.node text.sub{font-size:11px;font-weight:400;fill:var(--mute)}
+.node.on rect{stroke:var(--blue);stroke-width:3}
+.node.now rect{stroke:var(--gold);stroke-width:4}
+.edge{fill:none;stroke:var(--line);stroke-width:2;transition:stroke .2s,opacity .2s}
+.edge.dash{stroke-dasharray:5 5}
+.edge.on{stroke:var(--blue);stroke-width:2.5}
+.edge.now{stroke:var(--gold);stroke-width:4}
+.dim .edge:not(.on):not(.now){opacity:.35}
+.dim .node:not(.on):not(.now){opacity:.5}
+#dot{fill:var(--gold);stroke:var(--deep);stroke-width:2}
+#tag rect{fill:var(--deep)}#tag text{fill:#fff;font-size:12px;font-weight:600;text-anchor:middle}
+aside{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px}
+aside h2{font-size:20px;margin:0 0 4px}
+aside p{margin:0 0 12px;color:var(--mute);font-size:14px}
+.steps{list-style:none;margin:0;padding:0;counter-reset:s}
+.steps li{counter-increment:s}
+.steps button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:28px 1fr;gap:8px;width:100%;padding:8px 8px;border-radius:10px;cursor:pointer;font-size:14.5px;line-height:1.4}
+.steps button::before{content:counter(s);display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--line);color:var(--ink);font-size:12px;font-weight:700}
+.steps li.now button{background:light-dark(#fff7d1,#3b3410)}
+.steps li.now button::before{background:var(--gold);color:#0f1a2e}
+.ctrl{display:flex;gap:8px;margin-top:12px}
+.ctrl button{font:600 14px system-ui,sans-serif;min-height:40px;padding:0 14px;border-radius:999px;border:2px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+.where{margin-top:26px;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}
+.where div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-size:14.5px}
+.where b{display:block;margin-bottom:4px}
+.where code{font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Rams team site: how it fits together</h1>
+  <p class="lead">Pick something a person does on the site and watch where the data goes. The gold dot is the request or reply that is moving right now.</p>
+
+  <div class="flows" id="flows" role="group" aria-label="Choose a flow"></div>
+
+  <div class="stage">
+    <figure>
+      <svg id="svg" viewBox="0 0 860 560" role="img" aria-label="Architecture diagram: a person's browser talks only to the Cloudflare Worker. The Worker serves the public pages, reads and writes the private R2 storage, asks Workers AI for chatbot answers, and calls Amazon Cognito to send and check sign-in codes. GitHub Actions deploys the Worker.">
+        <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>
+
+        <rect class="zone cf" x="250" y="110" width="370" height="330" rx="16"/>
+        <text class="zlabel" x="266" y="132">Cloudflare</text>
+        <rect class="zone aws" x="660" y="40" width="180" height="230" rx="16"/>
+        <text class="zlabel" x="676" y="62">AWS</text>
+        <rect class="zone gh" x="250" y="470" width="370" height="76" rx="16"/>
+        <text class="zlabel" x="266" y="490">GitHub</text>
+
+        <g id="edges"></g>
+        <g id="nodes"></g>
+        <g id="tag" hidden><rect x="-60" y="-34" width="120" height="22" rx="11"/><text y="-19"></text></g>
+        <circle id="dot" r="8" hidden/>
+      </svg>
+      <figcaption>The browser only ever talks to the Worker. Everything private sits behind it.</figcaption>
+    </figure>
+
+    <aside>
+      <h2 id="flow-title"></h2>
+      <p id="flow-note"></p>
+      <ol class="steps" id="steps"></ol>
+      <div class="ctrl"><button type="button" id="play" aria-pressed="true">Pause</button><button type="button" id="next">Next step</button></div>
+    </aside>
+  </div>
+
+  <div class="where">
+    <div><b>Public page</b><code>public/</code>: the page, its script and the schedule. No player names in here.</div>
+    <div><b>Worker</b><code>src/index.js</code> routes every request. <code>src/auth.js</code> sign-in, <code>src/members.js</code> invite list, <code>src/chat.js</code> team helper.</div>
+    <div><b>Private storage (R2)</b>Photos, player bios, the invite list and the helper's team notes. No public address.</div>
+    <div><b>Sign-in (Cognito)</b><code>aws/cognito.yaml</code> creates the user pool. It proves who owns an email address; the invite list decides who gets in.</div>
+    <div><b>Team helper (Workers AI)</b>A language model that answers from the schedule, a rules digest and the team notes. It never sees the roster.</div>
+    <div><b>Deploy</b>Every push to <code>main</code> runs <code>.github/workflows/deploy.yml</code>, which publishes the Worker and the pages.</div>
+  </div>
+</main>
+
+<script>
+// ---- The picture: boxes and the lines between them ----
+const NODES={
+  person:{x:20,y:215,w:170,h:70,t:'Browser',s:'visitor or team family'},
+  inbox:{x:20,y:40,w:170,h:56,t:'Email inbox',s:'the person\'s own'},
+  worker:{x:350,y:215,w:170,h:70,t:'Worker',s:'checks every request'},
+  pages:{x:270,y:140,w:150,h:50,t:'Public pages',s:'page, script, schedule'},
+  ai:{x:450,y:140,w:150,h:50,t:'Workers AI',s:'language model'},
+  r2:{x:350,y:340,w:170,h:76,t:'Private storage (R2)',s:'photos, bios, invite list,',s2:'team notes'},
+  cognito:{x:680,y:80,w:140,h:64,t:'Cognito',s:'user pool'},
+  keys:{x:680,y:186,w:140,h:56,t:'Public keys',s:'to check sign-in tokens'},
+  repo:{x:270,y:497,w:130,h:38,t:'Repo (main)'},
+  actions:{x:470,y:497,w:130,h:38,t:'Actions deploy'},
+};
+// Each line: [id, path, dashed?]. Paths are drawn in the "forward" direction.
+const EDGES=[
+  ['p-w','M190 250H350'],
+  ['w-pages','M400 215V190'],
+  ['w-ai','M480 215V190'],
+  ['w-r2','M435 285V340'],
+  ['w-cog','M520 235C600 235 600 112 680 112'],
+  ['w-keys','M520 262C600 262 610 214 680 214'],
+  ['cog-inbox','M750 80C750 20 300 20 190 62',1],
+  ['inbox-p','M105 96V215',1],
+  ['repo-act','M400 516H470'],
+  ['act-w','M560 497C640 440 600 300 520 276',1],
+];
+const F=(e,label,dir=1)=>({e,label,dir}); // dir -1 = travel the line backwards
+
+// ---- The stories ----
+const FLOWS=[
+  {id:'open',name:'Open the site',note:'Anyone, no sign-in. This is all a visitor ever touches.',steps:[
+    [F('p-w','GET /'),'The browser asks for the site.',['person','worker']],
+    [F('w-pages','fetch page'),'The Worker picks up the page, its script and the schedule. None of it holds player names.',['worker','pages']],
+    [F('p-w','page + headers',-1),'It sends them back with security headers added. Home and Schedule show right away; Squad and Photos show "Team families only".',['worker','person']],
+  ]},
+  {id:'signin',name:'Sign in',note:'Email address, then a 6-digit code. No password.',steps:[
+    [F('p-w','email address'),'The person types their email address in the sign-in box.',['person','worker']],
+    [F('w-r2','on the list?'),'The Worker checks the coach\'s invite list. Not on it: stop here, with the same polite answer and no email.',['worker','r2']],
+    [F('w-cog','send a code'),'On the list: the Worker asks Cognito to email a code to that address.',['worker','cognito']],
+    [F('cog-inbox','6-digit code'),'Cognito emails the code. Only someone who can read that inbox gets it.',['cognito','inbox']],
+    [F('inbox-p','reads code'),'The person reads the code and types it into the site.',['inbox','person']],
+    [F('p-w','code'),'The browser sends the code to the Worker.',['person','worker']],
+    [F('w-cog','check code'),'The Worker hands it to Cognito. If it matches, Cognito returns signed tokens that say "this is that email address".',['worker','cognito']],
+    [F('p-w','sign-in cookie',-1),'The Worker stores the tokens in cookies the page\'s script can\'t read. Signed in for about six months on this device.',['worker','person']],
+  ]},
+  {id:'members',name:'Open Squad or Photos',note:'Team families only. Checked again on every single request.',steps:[
+    [F('p-w','request + cookie'),'The browser asks for the roster or a photo. The sign-in cookie rides along.',['person','worker']],
+    [F('w-keys','check signature'),'The Worker checks the token really was signed by our Cognito pool, using the pool\'s public keys (fetched once, then remembered).',['worker','keys']],
+    [F('w-r2','still invited?'),'It looks the email address up in the invite list. Removed by the coach means locked out immediately.',['worker','r2']],
+    [F('w-r2','bios + photos',-1),'Invited: it reads the player bios and photos from private storage.',['r2','worker']],
+    [F('p-w','roster, photos',-1),'Only now do names and photos leave the Worker.',['worker','person']],
+  ]},
+  {id:'ask',name:'Ask the helper',note:'Anyone can ask. Up to 8 questions a minute per visitor.',steps:[
+    [F('p-w','question'),'Someone types "When is the next game?" in the chat box.',['person','worker']],
+    [F('w-r2','team notes'),'The Worker loads the team notes that members have saved.',['worker','r2']],
+    [F('w-ai','facts + question'),'It sends the model a briefing: today\'s date, the schedule, a rules digest, the team notes, then the question. No roster.',['worker','ai']],
+    [F('w-ai','answer',-1),'The model writes a short answer using only that briefing.',['ai','worker']],
+    [F('p-w','answer',-1),'The answer appears in the chat box.',['worker','person']],
+  ]},
+  {id:'teach',name:'Teach the helper',note:'Signed-in team members only. Nothing is saved without a click.',steps:[
+    [F('p-w','"remember…"'),'A member tells the helper something new, like "bring a mouthguard to every practice".',['person','worker']],
+    [F('w-ai','facts + message'),'The Worker tells the model this person is a member, so it may suggest a change to the notes.',['worker','ai']],
+    [F('w-ai','reply + suggestion',-1),'The model replies and marks what it would save. It can\'t save anything itself.',['ai','worker']],
+    [F('p-w','"Save this?"',-1),'The page shows the exact note with Save and Cancel.',['worker','person']],
+    [F('p-w','Save'),'The member presses Save.',['person','worker']],
+    [F('w-r2','write note'),'The Worker checks they are a member once more and writes the note. The next person who asks gets the new answer.',['worker','r2']],
+  ]},
+  {id:'deploy',name:'Publish a change',note:'How an edit to the site goes live.',steps:[
+    [F('repo-act','push to main'),'A change is merged into the main branch on GitHub.',['repo','actions']],
+    [F('act-w','wrangler deploy'),'GitHub Actions publishes the Worker and the public pages to Cloudflare. About a minute.',['actions','worker','pages']],
+    [F('p-w','new version',-1),'The next visit gets the new version. Photos, notes and the invite list are untouched, because they live in storage, not in the code.',['worker','person']],
+  ]},
+];
+
+// ---- Drawing ----
+const NS='http://www.w3.org/2000/svg';
+const el=(n,a={},t)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);if(t!=null)e.textContent=t;return e};
+const $=id=>document.getElementById(id);
+const edgeEl={},nodeEl={};
+for(const[id,d,dash]of EDGES){edgeEl[id]=$('edges').appendChild(el('path',{class:'edge'+(dash?' dash':''),d,id:'e-'+id}))}
+for(const[id,n]of Object.entries(NODES)){
+  const g=el('g',{class:'node'});
+  g.append(el('rect',{x:n.x,y:n.y,width:n.w,height:n.h,rx:12}));
+  const lines=[n.s,n.s2].filter(Boolean),cy=n.y+n.h/2-lines.length*7;
+  g.append(el('text',{x:n.x+n.w/2,y:cy+5},n.t));
+  lines.forEach((s,i)=>g.append(el('text',{class:'sub',x:n.x+n.w/2,y:cy+22+i*14},s)));
+  nodeEl[id]=$('nodes').appendChild(g);
+}
+
+// ---- Playing a flow ----
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let flow=FLOWS[0],step=0,playing=!still,raf=0,t0=0;
+const dot=$('dot'),tag=$('tag');
+const MOVE=1700,REST=1500;
+
+function mark(){
+  $('svg').classList.add('dim');
+  for(const e of Object.values(edgeEl))e.classList.remove('on','now'),e.removeAttribute('marker-end'),e.removeAttribute('marker-start');
+  for(const n of Object.values(nodeEl))n.classList.remove('on','now');
+  for(const[f,,ns]of flow.steps){edgeEl[f.e].classList.add('on');ns.forEach(n=>nodeEl[n].classList.add('on'))}
+  const[f,,ns]=flow.steps[step];
+  edgeEl[f.e].classList.add('now');edgeEl[f.e].setAttribute(f.dir>0?'marker-end':'marker-start','url(#arr)');
+  ns.forEach(n=>nodeEl[n].classList.add('now'));
+  [...$('steps').children].forEach((li,i)=>li.classList.toggle('now',i===step));
+  const label=tag.querySelector('text');label.textContent=f.label;
+  const w=Math.max(60,f.label.length*7.2+22),r=tag.querySelector('rect');r.setAttribute('width',w);r.setAttribute('x',-w/2);
+  place(still?0.5:0);dot.hidden=tag.hidden=false;
+}
+function place(k){
+  const[f]=flow.steps[step],p=edgeEl[f.e],len=p.getTotalLength(),pt=p.getPointAtLength((f.dir>0?k:1-k)*len);
+  dot.setAttribute('cx',pt.x);dot.setAttribute('cy',pt.y);
+  tag.setAttribute('transform',`translate(${Math.min(790,Math.max(70,pt.x))} ${Math.max(40,pt.y)})`);
+}
+function tick(now){
+  if(!t0)t0=now;
+  const dt=now-t0;
+  place(Math.min(1,dt/MOVE)**0.9);
+  if(dt>MOVE+REST){go((step+1)%flow.steps.length);return}
+  raf=requestAnimationFrame(tick);
+}
+function go(i){
+  cancelAnimationFrame(raf);t0=0;step=i;mark();
+  if(playing)raf=requestAnimationFrame(tick);else place(still?0.5:1);
+}
+function choose(f){
+  flow=f;
+  [...$('flows').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.id===f.id));
+  $('flow-title').textContent=f.name;$('flow-note').textContent=f.note;
+  $('steps').innerHTML='';
+  f.steps.forEach(([,text],i)=>{const li=document.createElement('li'),b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=()=>{setPlaying(false);go(i)};li.append(b);$('steps').append(li)});
+  go(0);
+}
+function setPlaying(v){playing=v;$('play').textContent=v?'Pause':'Play';$('play').setAttribute('aria-pressed',v)}
+for(const f of FLOWS){const b=document.createElement('button');b.type='button';b.textContent=f.name;b.dataset.id=f.id;b.onclick=()=>choose(f);$('flows').append(b)}
+$('play').onclick=()=>{setPlaying(!playing);go(step)};
+$('next').onclick=()=>{setPlaying(false);go((step+1)%flow.steps.length)};
+setPlaying(playing);choose(FLOWS[0]);
+</script>
+</body>
+</html>

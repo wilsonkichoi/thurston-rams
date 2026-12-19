@@ -1,0 +1,22 @@
+# Thurston Rams team site
+
+**Site:** <https://tinyurl.com/tms-rams>
+
+<img src="docs/tms-rams-qr.svg" alt="QR code for tinyurl.com/tms-rams" width="180">
+
+Team site for the Rams (Girls 6th–8th grade, Winter Flag 2027). The schedule and the team helper (chatbot) are public. The squad with player pages and the photos are for invited team families, who sign in with their email address and a 6-digit emailed code (Amazon Cognito, no passwords).
+
+- `public/` – the public site (`index.html`, `app.js`, `schedule.js` with practices and game days). No player names in here.
+- `src/index.js` – Worker: routes, security headers, photos and player pages for members
+- `src/auth.js` – Cognito sign-in; `src/members.js` – the coach's invite list
+- `src/chat.js` – team helper and its notes; `src/rules.js` – rules digest; `src/team.js` – roster storage (the roster itself lives in Cloudflare storage and is edited on the site)
+- `aws/cognito.yaml` – CloudFormation template for the Cognito user pool
+- `wrangler.jsonc` – Cloudflare setup (Worker, address, photo bucket, AI, Cognito values)
+- `.github/workflows/deploy.yml` – every push to `main` deploys
+- `test/` – `node --test test/site.test.mjs` (also runs on every pull request)
+
+- `docs/` – [ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams) and `architecture.html` (the animated version)
+
+Picking this repo up, as a person or an AI tool: start with [AGENTS.md](AGENTS.md).
+
+Setup and day-to-day: [DEPLOY.md](DEPLOY.md). How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Animated diagram: [wilsonkichoi.github.io/rams-architecture.html](https://wilsonkichoi.github.io/rams-architecture.html).
