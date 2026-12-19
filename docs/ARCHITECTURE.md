@@ -43,7 +43,7 @@ flowchart LR
 | Public pages | Home, schedule, chat box. No player names. | `public/` |
 | Worker | Routes every request, adds security headers, guards Squad and Photos | `src/index.js` |
 | Sign-in | Email address and a 6-digit code, through Cognito | `src/auth.js`, `aws/cognito.yaml` |
-| Invite list | Which email addresses are team families. Managed by the coach on the site. | `src/members.js`, stored in R2 |
+| Invite list | Which email addresses may come in, and as what: parent, player or guest. Managed by the coach on the site; a parent or a player can add a few view-only guests. | `src/members.js`, stored in R2 |
 | Private storage | Photos, player bios, invite list, team notes. No public address. | R2 bucket `rams-photos` |
 | Team helper | Chatbot that answers from the schedule, a rules digest and team notes | `src/chat.js`, `src/rules.js`, Workers AI |
 | Roster | Names and grades, plus an optional email address per player for her own sign-in (sent to coaches only). Edited by the coach on the site. Only sent to signed-in, invited members. | R2 `team/roster.json` |

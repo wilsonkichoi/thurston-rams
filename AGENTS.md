@@ -9,7 +9,7 @@ More detail lives in [README.md](README.md) (file map), [DEPLOY.md](DEPLOY.md) (
 The team site for the Thurston Rams, a girls 6th to 8th grade flag football team. The owner is the coach. The audience is middle school players and their families, so the look is grown-up, not babyish.
 
 - **Public:** home, schedule (practices and game days), and questions to the team helper (chatbot).
-- **Invited team families only:** Squad (roster and player pages), Photos, and changing the helper's team notes.
+- **Invited people only:** Squad (roster and player pages), Photos, and changing the helper's team notes. Everyone invited has a type: **Parent**, **Player** or **Guest** (coaches are their own list). A parent or a player may invite guests, for example grandparents. A guest may look at the Squad and Photos and nothing else: no uploads, no page edits, no team notes. A player may also edit her own page.
 - **Coach only:** the Roster editor, the Invite list, the coach list, jersey numbers, who may edit which player page, deleting any photo.
 
 Live at `https://thurston-rams.42init.workers.dev`.
@@ -58,7 +58,8 @@ Live at `https://thurston-rams.42init.workers.dev`.
 - `POST /api/chat`: public; rate limited.
 - `/api/kb`: members; read and change team notes.
 - `/api/players`, `/api/photos`, `/photos/*`: members.
-- `/api/members`: admin; read the invite list and coach list (`GET`), or save the whole list at once (`PUT` with `people: [{ email, coach, players }]`, where `players` are the player pages that person may edit).
+- `/api/members`: admin; read the invite list and coach list (`GET`), or save the whole list at once (`PUT` with `people: [{ email, type, players }]` and `seen: [emails]`). `type` is `coach`, `parent`, `player` or `guest`; `players` are the player pages that person may edit (ignored for a guest); `seen` is the list as the coach's page loaded it, so a guest a parent added in the meantime is not dropped by the save.
+- `/api/guests`: parents, players and coaches; that person's own guests. `GET` lists them, `POST { email }` adds one, `DELETE { email }` removes one. At most 8 per person. Changes take effect at once.
 - `PUT /api/roster`: admin; replace the roster. Removing a player deletes that player's bio and photo. A player's email, if given, is put on the invite list and made an editor of that player's own page.
 
 ## Where the data lives
@@ -67,7 +68,7 @@ Everything that changes at runtime is in the R2 bucket `rams-photos`, not in git
 
 | Key | Content |
 | --- | --- |
-| `access/members.json` | The invite list |
+| `access/members.json` | The invite list: for each address who added it and when, its type (`parent`, `player` or `guest`), and for a guest a parent or a player invited, that person (`host`) |
 | `access/admins.json` | The coach list |
 | `access/holds/<email>` | Sign-in holds (see "How sign-in works", step 6) |
 | `team/roster.json` | The roster: id, first name, last name, grade (6th, 7th or 8th), and optionally the player's own email address |
@@ -80,7 +81,9 @@ Coaches are the addresses in `access/admins.json`. They are always treated as in
 
 A player's id is set when the player is added and never changes, so renaming a player keeps their page, bio and photo.
 
-A player's email address on the roster is optional and is for her own sign-in. It is sent to coaches only (`/api/players` strips it for everyone else). Saving the roster invites a new address (marked `player` in `access/members.json`) and links it to her page. Taking it off the roster, or removing the player, takes it off the invite list again, unless the coach had invited that address by hand. Removing the address from the invite list clears it on the roster, so a later roster save cannot let it back in. Keep both directions when changing either list.
+A player's email address on the roster is optional and is for her own sign-in. It is sent to coaches only (`/api/players` strips it for everyone else). Saving the roster invites a new address (type `player` in `access/members.json`) and links it to her page. Taking it off the roster, or removing the player, takes it off the invite list again, unless the coach had invited that address by hand. Removing the address from the invite list clears it on the roster, so a later roster save cannot let it back in. Keep both directions when changing either list.
+
+A guest with a `host` leaves with that host: when the parent or player is removed from the invite list (or a player's address comes off the roster), or is made a guest, the Worker removes their guests in the same save. A guest the coach adds on the invite list has no host. The guest rules are enforced in the Worker (`guest` in `src/index.js`), not just hidden on the page.
 
 ## How sign-in works
 
@@ -128,7 +131,7 @@ AI tools working on this repo have had no AWS or Cloudflare credentials, and tha
 - Custom domain, if wanted later (see DEPLOY.md).
 
 **On the site, signed in as coach:**
-- Edit the roster, invite or remove families, add or remove coaches, set jersey numbers and player-page editors.
+- Edit the roster, invite or remove people and set their type, add or remove coaches, set jersey numbers and player-page editors.
 
 **If every coach is locked out:** in the Cloudflare dashboard open the Worker's Settings, Variables and Secrets, and add a secret named `ADMIN_EMAILS` with the coach's email address.
 

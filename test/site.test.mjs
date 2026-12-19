@@ -573,3 +573,161 @@ test("coach saves the invite list as rows: coach ticks and linked players", asyn
   assert.equal((await save(coach, [{ email: "not-an-email" }])).status, 400);
   assert.equal((await save(coach, "nope")).status, 400);
 });
+
+// ---- User types: coach, parent, player, guest ----
+const JSONH = { "content-type": "application/json" };
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
+const savePeople = (b, people, seen) => b.call("/api/members", { method: "PUT", headers: JSONH, body: JSON.stringify({ people, seen }) });
+const addPhoto = (b) => b.call("/api/photos", { method: "POST", headers: { "content-type": "image/jpeg" }, body: JPEG });
+const guestCall = (b, method, email) => b.call("/api/guests", { method, headers: JSONH, body: JSON.stringify({ email }) });
+
+test("a guest can look at the squad and photos but can't add or change anything", async () => {
+  const env = makeEnv({ AI: fakeAI("Noted. [[SAVE: Bring water]]") });
+  const coach = browser(worker, env), parent = browser(worker, env), guest = browser(worker, env);
+  await coach.signIn(cognito, "coach@example.com");
+  // The guest row even asks for a player link: it must be ignored.
+  const r = await savePeople(coach, [
+    { email: "parent@example.com", type: "parent", players: ["sam-sample"] },
+    { email: "grandma@example.com", type: "guest", players: ["sam-sample"] },
+  ]);
+  assert.deepEqual((await r.json()).invited.map((x) => [x.email, x.type]), [["grandma@example.com", "guest"], ["parent@example.com", "parent"]]);
+  assert.deepEqual(JSON.parse(env.PHOTOS.dump("players/sam-sample.json")).editors, ["parent@example.com"]);
+  await parent.signIn(cognito, "parent@example.com");
+  await guest.signIn(cognito, "grandma@example.com");
+  assert.equal((await addPhoto(parent)).status, 200);
+
+  const me = await (await guest.call("/api/me")).json();
+  assert.deepEqual([me.member, me.admin, me.type], [true, false, "guest"]);
+  const seen = await (await guest.call("/api/players")).json();
+  assert.equal(seen.roster.length, 2, "a guest sees the squad");
+  assert.ok(Object.values(seen.players).every((p) => !p.canEdit));
+  const album = await (await guest.call("/api/photos")).json();
+  assert.equal(album.length, 1, "a guest sees the photos");
+  assert.equal((await guest.call("/photos/" + album[0].key)).status, 200);
+
+  assert.equal((await addPhoto(guest)).status, 403, "no uploads");
+  assert.equal((await guest.call("/api/photos/" + album[0].key, { method: "DELETE" })).status, 403);
+  // Even if a guest's address were on a page's editor list, the page stays closed to them.
+  await coach.call("/api/players/sam-sample", { method: "PUT", headers: JSONH, body: JSON.stringify({ editors: ["grandma@example.com"] }) });
+  assert.equal((await guest.call("/api/players/sam-sample", { method: "PUT", headers: JSONH, body: JSON.stringify({ bio: "x" }) })).status, 403);
+  assert.equal((await guest.call("/api/players/sam-sample/photo", { method: "PUT", headers: { "content-type": "image/jpeg" }, body: JPEG })).status, 403);
+  assert.equal((await guest.json("/api/kb", { action: "add", text: "Bring water" })).status, 403, "no team note changes");
+  const chat = await (await guest.json("/api/chat", { messages: [{ role: "user", content: "Remember: bring water" }] })).json();
+  assert.equal(chat.proposal, null, "the helper offers a guest no note change");
+  assert.equal((await guestCall(guest, "POST", "friend@example.com")).status, 403, "a guest can't invite anyone");
+  assert.equal((await guest.call("/api/guests")).status, 403);
+  assert.equal((await guest.call("/api/members")).status, 403);
+});
+
+test("a player can add photos, edit her own page and invite guests, who leave when she does", async () => {
+  const env = makeEnv();
+  const coach = browser(worker, env), player = browser(worker, env);
+  await coach.signIn(cognito, "coach@example.com");
+  await coach.call("/api/roster", { method: "PUT", headers: JSONH, body: JSON.stringify({ players: [{ ...SAMPLE_ROSTER[0], email: "sam.player@example.com" }, SAMPLE_ROSTER[1]] }) });
+  const list = await (await coach.call("/api/members")).json();
+  assert.equal(list.invited.find((x) => x.email === "sam.player@example.com").type, "player");
+  await player.signIn(cognito, "sam.player@example.com");
+  assert.equal((await (await player.call("/api/me")).json()).type, "player");
+  assert.equal((await addPhoto(player)).status, 200);
+  assert.equal((await player.call("/api/players/sam-sample", { method: "PUT", headers: JSONH, body: JSON.stringify({ bio: "Hi." }) })).status, 200);
+  assert.equal((await player.json("/api/kb", { action: "add", text: "Bring water" })).status, 200);
+  const mine = await (await guestCall(player, "POST", "sams.gran@example.com")).json();
+  assert.deepEqual(mine.guests.map((g) => g.email), ["sams.gran@example.com"]);
+  const gran = browser(worker, env);
+  await gran.signIn(cognito, "sams.gran@example.com");
+  assert.equal((await (await gran.call("/api/me")).json()).type, "guest");
+  assert.equal((await guestCall(gran, "POST", "friend@example.com")).status, 403, "a guest can't pass the invitation on");
+
+  // Saving the invite list from the coach's page (loaded before her guest was added) keeps her a player with her page.
+  await savePeople(coach, [{ email: "sam.player@example.com", type: "player", players: ["sam-sample"] }], ["sam.player@example.com"]);
+  assert.equal((await player.call("/api/players/sam-sample", { method: "PUT", headers: JSONH, body: JSON.stringify({ bio: "Hi again." }) })).status, 200);
+  assert.equal((await gran.call("/api/players")).status, 200, "her guest is kept by an invite list save");
+  // Taking her address off the roster removes her and her guest.
+  await coach.call("/api/roster", { method: "PUT", headers: JSONH, body: JSON.stringify({ players: SAMPLE_ROSTER }) });
+  assert.equal((await player.call("/api/players")).status, 403);
+  assert.equal((await gran.call("/api/players")).status, 403);
+  assert.deepEqual((await (await coach.call("/api/members")).json()).invited, []);
+  // An entry saved before types existed (marked "player" by the roster) still counts as a player.
+  env.PHOTOS.put("access/members.json", JSON.stringify({ approved: { "sam.player@example.com": { by: "coach@example.com", at: "2026-12-19T00:00:00Z", player: true }, "old.parent@example.com": { by: "coach@example.com", at: "2026-12-19T00:00:00Z" } } }));
+  const old = await (await coach.call("/api/members")).json();
+  assert.deepEqual(old.invited.map((x) => x.type), ["parent", "player"]);
+});
+
+test("a parent invites guests, sees and removes only their own, and the coach sees who invited whom", async () => {
+  const env = makeEnv();
+  const coach = browser(worker, env), mum = browser(worker, env), dad = browser(worker, env), gran = browser(worker, env);
+  await coach.signIn(cognito, "coach@example.com");
+  await savePeople(coach, [{ email: "mum@example.com", type: "parent" }, { email: "dad@example.com", type: "parent" }]);
+  await mum.signIn(cognito, "mum@example.com");
+  await dad.signIn(cognito, "dad@example.com");
+
+  assert.equal((await browser(worker, env).json("/auth/start", { email: "gran@example.com" })).status, 200);
+  assert.equal(cognito.sent.filter((m) => m.to === "gran@example.com").length, 0, "not invited yet: no code");
+  assert.equal((await guestCall(mum, "POST", "not an email")).status, 400);
+  assert.equal((await guestCall(mum, "POST", "dad@example.com")).status, 400, "already on the list");
+  assert.equal((await guestCall(mum, "POST", "coach@example.com")).status, 400);
+  const added = await (await guestCall(mum, "POST", " Gran@Example.com ")).json();
+  assert.deepEqual(added.guests.map((g) => g.email), ["gran@example.com"]);
+  assert.equal((await guestCall(dad, "POST", "gran@example.com")).status, 400, "someone else's guest can't be claimed");
+
+  await gran.signIn(cognito, "gran@example.com");
+  assert.equal((await (await gran.call("/api/me")).json()).type, "guest");
+  assert.equal((await gran.call("/api/players")).status, 200);
+
+  // Each parent sees only their own guests; the coach sees all, with the host.
+  assert.deepEqual((await (await dad.call("/api/guests")).json()).guests, []);
+  assert.equal((await guestCall(dad, "DELETE", "gran@example.com")).status, 400, "only the host removes a guest");
+  assert.equal((await guestCall(dad, "DELETE", "mum@example.com")).status, 400, "and never a parent");
+  assert.equal((await gran.call("/api/players")).status, 200);
+  const list = await (await coach.call("/api/members")).json();
+  assert.deepEqual(list.invited.find((x) => x.email === "gran@example.com"), { email: "gran@example.com", at: list.invited.find((x) => x.email === "gran@example.com").at, type: "guest", host: "mum@example.com" });
+
+  // There is a limit per parent.
+  for (let i = 1; i < added.max; i++) assert.equal((await guestCall(mum, "POST", `guest${i}@example.com`)).status, 200);
+  assert.equal((await guestCall(mum, "POST", "one.more@example.com")).status, 400);
+  assert.equal((await guestCall(dad, "POST", "dads.guest@example.com")).status, 200, "the limit is per parent");
+
+  // The host removes a guest, and the guest is out at once.
+  const left = await (await guestCall(mum, "DELETE", "gran@example.com")).json();
+  assert.equal(left.guests.length, added.max - 1);
+  assert.equal((await gran.call("/api/players")).status, 403);
+});
+
+test("a parent's guests leave with the parent; a guest added while the coach's page was open is kept", async () => {
+  const env = makeEnv();
+  const coach = browser(worker, env), mum = browser(worker, env), dad = browser(worker, env);
+  await coach.signIn(cognito, "coach@example.com");
+  const rows = [{ email: "mum@example.com", type: "parent" }, { email: "dad@example.com", type: "parent" }];
+  await savePeople(coach, rows);
+  await mum.signIn(cognito, "mum@example.com");
+  await dad.signIn(cognito, "dad@example.com");
+  const invited = async () => (await (await coach.call("/api/members")).json()).invited.map((x) => x.email);
+
+  // The coach's page was loaded before the guests were added, then saved: the guests stay.
+  const seen = await invited();
+  await guestCall(mum, "POST", "gran@example.com");
+  await guestCall(dad, "POST", "grandpa@example.com");
+  await savePeople(coach, rows, seen);
+  assert.deepEqual(await invited(), ["dad@example.com", "gran@example.com", "grandpa@example.com", "mum@example.com"]);
+
+  // The coach sees a guest on the page and removes that row: the guest goes.
+  await savePeople(coach, [...rows, { email: "gran@example.com", type: "guest" }], await invited());
+  assert.deepEqual(await invited(), ["dad@example.com", "gran@example.com", "mum@example.com"]);
+
+  // Removing a parent removes that parent's guests too, even if their rows are still sent.
+  await savePeople(coach, [rows[1], { email: "gran@example.com", type: "guest" }], await invited());
+  assert.deepEqual(await invited(), ["dad@example.com"]);
+
+  // Same when a parent is made a guest, and through the older remove call.
+  await guestCall(dad, "POST", "grandpa@example.com");
+  await savePeople(coach, [{ email: "dad@example.com", type: "guest" }, { email: "grandpa@example.com", type: "guest" }], await invited());
+  assert.deepEqual(await invited(), ["dad@example.com"]);
+  await savePeople(coach, [rows[1]], await invited());
+  await guestCall(dad, "POST", "grandpa@example.com");
+  await coach.json("/api/members", { remove: ["dad@example.com"] });
+  assert.deepEqual(await invited(), []);
+
+  // A guest the coach adds has no host and stays whoever else leaves.
+  await savePeople(coach, [{ email: "team.photographer@example.com", type: "guest" }], []);
+  assert.deepEqual(await invited(), ["team.photographer@example.com"]);
+});

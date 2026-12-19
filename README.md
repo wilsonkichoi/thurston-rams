@@ -4,7 +4,7 @@
 
 <img src="docs/tms-rams-qr.svg" alt="QR code for tinyurl.com/tms-rams" width="180">
 
-Team site for the Rams (Girls 6th–8th grade, Winter Flag 2027). The schedule and the team helper (chatbot) are public. The squad with player pages and the photos are for invited team families, who sign in with their email address and a 6-digit emailed code (Amazon Cognito, no passwords).
+Team site for the Rams (Girls 6th–8th grade, Winter Flag 2027). The schedule and the team helper (chatbot) are public. The squad with player pages and the photos are for invited team families and the guests they invite (view only), who sign in with their email address and a 6-digit emailed code (Amazon Cognito, no passwords).
 
 - `public/` – the public site (`index.html`, `app.js`, `schedule.js` with practices and game days). No player names in here.
 - `src/index.js` – Worker: routes, security headers, photos and player pages for members
