@@ -52,6 +52,8 @@ let MEMBERS={coaches:[],fixedCoaches:[],invited:[]};
 let ME={ready:false,loginReady:false,signedIn:false,member:false,admin:false,type:'',email:'',chat:false};
 // Guests may look, but not add or change anything.
 const canAdd=()=>ME.member&&ME.type!=='guest';
+// Parents and players may invite guests. (Coaches use the invite list.)
+const hasGuests=()=>ME.type==='parent'||ME.type==='player';
 // Shown in place of the Squad and Photos until a team member signs in.
 const locked=what=>{
   if(!ME.ready)return '<p class="lock-note">Loading…</p>';
@@ -193,7 +195,7 @@ const mains=[...document.querySelectorAll('.main')];
 const route=()=>{
   const m=/^#player-([a-z0-9-]+)$/.exec(location.hash),p=m&&PLAYERS.find(x=>x.id===m[1]);
   if(p){showPlayer(p);mains.forEach(x=>x.hidden=true);prof.hidden=false;window.scrollTo(0,0);return}
-  prof.hidden=true;prof.innerHTML='';mains.forEach(x=>x.hidden=false);$('admin').hidden=!ME.admin;$('guests').hidden=ME.type!=='parent';document.title='Rams team site';
+  prof.hidden=true;prof.innerHTML='';mains.forEach(x=>x.hidden=false);$('admin').hidden=!ME.admin;$('guests').hidden=!hasGuests();document.title='Rams team site';
   const t=location.hash&&document.getElementById(m?'players':location.hash.slice(1));if(t)t.scrollIntoView();
 };
 addEventListener('hashchange',route);route();
@@ -203,14 +205,14 @@ const drawAccount=()=>{
   $('account').innerHTML=ME.signedIn?'<button type="button" data-signout>Sign out</button>':ME.loginReady?'<button type="button" data-signin>Sign in</button>':'';
   $('foot-note').textContent=ME.signedIn?`Signed in as ${ME.email}. The squad and photos are for team families only.`:'The schedule is open to everyone. The squad and photos are for team families, after sign-in.';
   $('admin').hidden=!ME.admin;$('nav-coach').hidden=!ME.admin;
-  $('guests').hidden=$('nav-guests').hidden=ME.type!=='parent';
+  $('guests').hidden=$('nav-guests').hidden=!hasGuests();
 };
 const start=async()=>{
   try{ME={...ME,...await api('/api/me')}}catch{}
   ME.ready=true;drawAccount();
   if(ME.member){try{await loadPlayers();LIVE=true;await loadAlbum()}catch{}}
   if(ME.admin){await loadInvites();drawRoster()}
-  if(ME.type==='parent')loadGuests();
+  if(hasGuests())loadGuests();
   drawSquad();drawAlbum();route();
   initChat();
 };
@@ -255,7 +257,7 @@ $('signin-code-form').onsubmit=async e=>{e.preventDefault();if(signinBusy)return
 
 // ---- Invite list (coach only) ----
 // One row per person: email, user type, and the players whose pages they may edit.
-// Coach: everything. Parent: may invite guests. Player: her own sign-in. Guest: may look, nothing else.
+// Coach: everything. Parent and Player: may add photos and invite guests. Guest: may look, nothing else.
 const TYPES=[['coach','Coach'],['parent','Parent'],['player','Player'],['guest','Guest']];
 const shortName=p=>p.first+(p.last?' '+p.last[0]+'.':'');
 const pickLabel=ids=>{const n=PLAYERS.filter(p=>ids.includes(p.id));return n.length?`Can edit: ${n.length>2?n.length+' players':n.map(shortName).join(', ')}`:'Can edit: nobody'};
@@ -288,7 +290,7 @@ const drawInvites=d=>{
   MEMBERS=d;
   const info=new Map(d.invited.map(x=>[x.email,x]));
   const all=[...new Set([...d.coaches,...d.invited.map(x=>x.email)])];
-  // Coaches first, then everyone else by address, each parent's guests right under that parent.
+  // Coaches first, then everyone else by address, each person's guests right under them.
   const hostOf=e=>{const h=!d.coaches.includes(e)&&(info.get(e)||{}).host;return h&&all.includes(h)?h:''};
   const emails=all.filter(e=>!hostOf(e)).flatMap(e=>[e,...all.filter(g=>hostOf(g)===e)]);
   $('invite-rows').innerHTML=emails.map(email=>{const coach=d.coaches.includes(email),x=info.get(email)||{};
@@ -305,7 +307,7 @@ $('invite-form').onsubmit=async e=>{e.preventDefault();
   const bad=people.find(x=>!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.email));
   if(bad){say('invite-status',`"${bad.email}" doesn't look like an email address.`);return}
   try{say('invite-status','Saving…');
-    // "seen" tells the server which addresses this page knew about, so a guest a parent added meanwhile isn't dropped.
+    // "seen" tells the server which addresses this page knew about, so a guest someone added meanwhile isn't dropped.
     const d=await api('/api/members',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({people,seen:MEMBERS.invited.map(x=>x.email)})});
     const had=PLAYERS.map(p=>p.email||'').join();
     await loadPlayers();drawInvites(d);
@@ -314,8 +316,8 @@ $('invite-form').onsubmit=async e=>{e.preventDefault();
     say('invite-status',`Saved. ${d.invited.length} on the list. New people can sign in now.`)}
   catch(err){say('invite-status',err.message)}};
 
-// ---- Your guests (parents) ----
-// A parent can let someone look at the Squad and Photos, for example a grandparent. Changes save at once.
+// ---- Your guests (parents and players) ----
+// A parent or a player can let someone look at the Squad and Photos, for example a grandparent. Changes save at once.
 const drawGuests=d=>{
   $('guest-list').innerHTML=d.guests.length?d.guests.map(g=>`<li><span>${esc(g.email)}</span><button type="button" class="quiet" data-guest="${esc(g.email)}">Remove</button></li>`).join(''):'<li>No guests yet.</li>';
   $('guest-count').textContent=`${d.guests.length} of ${d.max}`;

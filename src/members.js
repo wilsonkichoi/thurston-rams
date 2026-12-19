@@ -3,8 +3,8 @@
 // Stored in R2 at access/members.json: { approved: { email: { by, at, type?, host? } } }
 //   type  "parent" (the default), "player" (the address came from the roster: a player's own
 //         sign-in) or "guest" (may look, may not add or change anything).
-//   host  on a guest that a parent invited: that parent's address. Such a guest goes when the parent goes.
-// Coaches are always in and manage the list on the site ("Invite list"). Parents may invite guests.
+//   host  on a guest that a parent or a player invited: that person's address. Such a guest goes when the host goes.
+// Coaches are always in and manage the list on the site ("Invite list"). Parents and players may invite guests.
 // The coach list is stored in R2 at access/admins.json: { admins: [emails] }.
 // ADMIN_EMAILS (optional, set as a secret in Cloudflare, comma separated) also counts:
 // it is the way back in if the stored list is ever lost.
@@ -14,7 +14,7 @@ const ADMINS_KEY = "access/admins.json";
 const MAX_ADMINS = 10;
 const EMAIL_RE = /^[^@\s,;<>"']+@[^@\s,;<>"']+\.[^@\s,;<>"']+$/;
 const MAX_APPROVED = 300;
-export const MAX_GUESTS = 8; // per parent
+export const MAX_GUESTS = 8; // per parent or player
 const TYPES = ["parent", "player", "guest"];
 // Entries saved before types existed are parents, or players if the roster added them.
 export const typeOf = (v) => (v && TYPES.includes(v.type) ? v.type : v && v.player ? "player" : "parent");
@@ -65,11 +65,11 @@ export async function roleOf(env, email) {
   return { admin: false, member: !!v, type: v ? typeOf(v) : "" };
 }
 
-// A parent's guests leave with the parent: drop every guest whose host is no longer a parent or a coach.
+// Guests leave with whoever invited them: drop every guest whose host is no longer a parent, a player or a coach.
 function pruneGuests(approved, admins) {
   for (const [email, v] of Object.entries(approved)) {
     if (typeOf(v) !== "guest" || !v.host || admins.includes(v.host)) continue;
-    if (!approved[v.host] || typeOf(approved[v.host]) !== "parent") delete approved[email];
+    if (!approved[v.host] || typeOf(approved[v.host]) === "guest") delete approved[email];
   }
 }
 
@@ -126,7 +126,7 @@ export async function setPeople(env, by, people, seen) {
   return { approved };
 }
 
-// ---- Guests: a parent (or a coach) lets someone look, for example a grandparent ----
+// ---- Guests: a parent or a player (or a coach) lets someone look, for example a grandparent ----
 const guestsOf = (m, host) => Object.entries(m.approved).filter(([, v]) => typeOf(v) === "guest" && v.host === host)
   .map(([email, v]) => ({ email, at: v.at })).sort((a, b) => a.email.localeCompare(b.email));
 
@@ -169,6 +169,7 @@ export async function syncPlayerEmails(env, by, add, drop) {
     m.approved[e] = { by, at: now, type: "player" };
     invited.push(e);
   }
+  if (removed.length) pruneGuests(m.approved, await adminList(env)); // a player's guests go with her
   if (changed || invited.length || removed.length) await env.PHOTOS.put(KEY, JSON.stringify(m), json);
   return { invited, removed, error };
 }

@@ -6,7 +6,7 @@
 //   "Member" = signed in through Amazon Cognito (src/auth.js) AND on the invite
 //   list (src/members.js), or a coach. Nothing private is in ./public or anywhere in the code.
 //   Members have a type: coach, parent, player or guest. A guest may look and nothing else.
-//   A parent may invite guests (/api/guests).
+//   A parent or a player may invite guests (/api/guests).
 //
 // Storage (R2 bucket bound as PHOTOS):
 //   album/<time>-<rand>.jpg   season photos (any member can add)
@@ -105,9 +105,9 @@ async function handle(request, env, url, user) {
       return handleKb(request, env, { email, admin: isAdmin });
     }
 
-    // A parent's own guests (a coach can use it too). { email } to add or remove one.
+    // A parent's or a player's own guests (a coach can use it too). { email } to add or remove one.
     if (path === "/api/guests") {
-      if (role.type !== "parent" && !isAdmin) return forbidden();
+      if (role.type !== "parent" && role.type !== "player" && !isAdmin) return forbidden();
       if (!env.PHOTOS) return new Response("Storage isn't set up yet", { status: 503 });
       if (method === "GET") return Response.json({ guests: await listGuests(env, email), max: MAX_GUESTS }, noStore);
       if (method !== "POST" && method !== "DELETE") return new Response("Method not allowed", { status: 405 });

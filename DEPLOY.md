@@ -29,9 +29,9 @@ Signed in as coach, open **Coach** in the menu and go to **Invite list**. Each p
 
 **Player sign-in.** To let a player sign in herself, type her email address on her roster row and save. That puts the address on the invite list and lets her edit her own page. Only coaches see it. Clear the address (or remove its row from the invite list) and save to take her access away.
 
-**User types.** **Parent** can see everything, add photos and team notes, and invite guests. **Player** is the same without inviting guests; her row appears by itself when you type her email on the roster. **Guest** can look at the Squad and Photos and nothing else.
+**User types.** **Parent** can see everything, add photos and team notes, and invite guests. **Player** can do the same; her row appears by itself when you type her email on the roster, and she can edit her own page. **Guest** can look at the Squad and Photos and nothing else.
 
-**Guests.** A signed-in parent has a **Guests** section on the site: they type a relative's email address and that person can sign in, up to 8 guests per parent. You see every guest on the invite list with "Guest of" and the parent's address, and can remove any of them. Removing a parent removes that parent's guests.
+**Guests.** A signed-in parent or player has a **Guests** section on the site: they type a relative's email address and that person can sign in, up to 8 guests each. You see every guest on the invite list with "Guest of" and the parent's address, and can remove any of them. Removing a parent or a player removes the guests they invited.
 
 **Coaches.** Set a person's type to **Coach** to give them the same rights as you; set it back to take them away. You can't remove yourself. If every coach is ever locked out, add a secret named `ADMIN_EMAILS` (your email address) to the Worker in the Cloudflare dashboard under Settings > Variables and Secrets.
 
