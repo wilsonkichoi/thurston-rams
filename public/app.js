@@ -49,7 +49,9 @@ drawFilters();drawList();
 // ---- Players. The roster comes from the server, and only for signed-in team members.
 const PLAYERS=[];
 let MEMBERS={coaches:[],fixedCoaches:[],invited:[]};
-let ME={ready:false,loginReady:false,signedIn:false,member:false,admin:false,email:'',chat:false};
+let ME={ready:false,loginReady:false,signedIn:false,member:false,admin:false,type:'',email:'',chat:false};
+// Guests may look, but not add or change anything.
+const canAdd=()=>ME.member&&ME.type!=='guest';
 // Shown in place of the Squad and Photos until a team member signs in.
 const locked=what=>{
   if(!ME.ready)return '<p class="lock-note">Loading…</p>';
@@ -141,8 +143,8 @@ const loadPlayers=async()=>{
     PLAYERS.push({...r,photo:x.photo||'',bio:x.bio||'',nick:x.nick||'',n:x.n??null,canEdit:x.canEdit??ME.admin,editors:x.editors||[]})}
 };
 
-// People a coach can tick as editors of a player page: everyone invited who isn't a coach.
-const editorChoices=p=>[...new Set([...MEMBERS.invited.map(x=>x.email).filter(e=>!MEMBERS.coaches.includes(e)),...p.editors])].sort();
+// People a coach can tick as editors of a player page: everyone invited who isn't a coach or a guest.
+const editorChoices=p=>[...new Set([...MEMBERS.invited.filter(x=>x.type!=='guest').map(x=>x.email).filter(e=>!MEMBERS.coaches.includes(e)),...p.editors])].sort();
 const bindPlayerTools=p=>{
   const file=$('pp-file');
   if(file)file.onchange=async()=>{const f=file.files[0];if(!f)return;
@@ -163,11 +165,11 @@ const bindPlayerTools=p=>{
 
 // Album
 const drawAlbum=()=>{
-  $('album-tools').hidden=$('album-tip').hidden=!ME.member;
+  $('album-tools').hidden=$('album-tip').hidden=!canAdd();
   if(!ME.member){$('photo-note').textContent='Winter 2027 season';$('gallery').innerHTML=locked('Team photos are');return}
   $('photo-note').textContent=`Winter 2027 season · ${ALBUM.length} photo${ALBUM.length===1?'':'s'}`;
   $('gallery').innerHTML=ALBUM.length?ALBUM.map((a,i)=>`<button type="button" class="ph-tile" data-i="${i}" aria-label="Open photo ${i+1}"><img src="/photos/${esc(a.key)}" alt="" loading="lazy"></button>`).join('')
-    :'<p class="empty-photos">No photos yet. Be the first to add some.</p>';
+    :`<p class="empty-photos">No photos yet.${canAdd()?' Be the first to add some.':''}</p>`;
 };
 const loadAlbum=async()=>{ALBUM=await api('/api/photos');drawAlbum()};
 $('album-file').onchange=async e=>{
@@ -180,7 +182,7 @@ $('album-file').onchange=async e=>{
 
 // Lightbox
 let lbI=0;
-const lbShow=i=>{lbI=(i+ALBUM.length)%ALBUM.length;const a=ALBUM[lbI];$('lb-img').src='/photos/'+a.key;$('lb-count').textContent=`${lbI+1} of ${ALBUM.length}`;$('lb-del').hidden=!(ME.admin||a.mine);$('lb').hidden=false;$('lb-close').focus()};
+const lbShow=i=>{lbI=(i+ALBUM.length)%ALBUM.length;const a=ALBUM[lbI];$('lb-img').src='/photos/'+a.key;$('lb-count').textContent=`${lbI+1} of ${ALBUM.length}`;$('lb-del').hidden=!(ME.admin||(a.mine&&canAdd()));$('lb').hidden=false;$('lb-close').focus()};
 const lbClose=()=>{$('lb').hidden=true};
 $('gallery').addEventListener('click',e=>{const t=e.target.closest('.ph-tile');if(t)lbShow(+t.dataset.i)});
 $('lb-close').onclick=lbClose;$('lb-prev').onclick=()=>lbShow(lbI-1);$('lb-next').onclick=()=>lbShow(lbI+1);
@@ -191,7 +193,7 @@ const mains=[...document.querySelectorAll('.main')];
 const route=()=>{
   const m=/^#player-([a-z0-9-]+)$/.exec(location.hash),p=m&&PLAYERS.find(x=>x.id===m[1]);
   if(p){showPlayer(p);mains.forEach(x=>x.hidden=true);prof.hidden=false;window.scrollTo(0,0);return}
-  prof.hidden=true;prof.innerHTML='';mains.forEach(x=>x.hidden=false);$('admin').hidden=!ME.admin;document.title='Rams team site';
+  prof.hidden=true;prof.innerHTML='';mains.forEach(x=>x.hidden=false);$('admin').hidden=!ME.admin;$('guests').hidden=ME.type!=='parent';document.title='Rams team site';
   const t=location.hash&&document.getElementById(m?'players':location.hash.slice(1));if(t)t.scrollIntoView();
 };
 addEventListener('hashchange',route);route();
@@ -201,12 +203,14 @@ const drawAccount=()=>{
   $('account').innerHTML=ME.signedIn?'<button type="button" data-signout>Sign out</button>':ME.loginReady?'<button type="button" data-signin>Sign in</button>':'';
   $('foot-note').textContent=ME.signedIn?`Signed in as ${ME.email}. The squad and photos are for team families only.`:'The schedule is open to everyone. The squad and photos are for team families, after sign-in.';
   $('admin').hidden=!ME.admin;$('nav-coach').hidden=!ME.admin;
+  $('guests').hidden=$('nav-guests').hidden=ME.type!=='parent';
 };
 const start=async()=>{
   try{ME={...ME,...await api('/api/me')}}catch{}
   ME.ready=true;drawAccount();
   if(ME.member){try{await loadPlayers();LIVE=true;await loadAlbum()}catch{}}
   if(ME.admin){await loadInvites();drawRoster()}
+  if(ME.type==='parent')loadGuests();
   drawSquad();drawAlbum();route();
   initChat();
 };
@@ -250,21 +254,26 @@ $('signin-code-form').onsubmit=async e=>{e.preventDefault();if(signinBusy)return
 };
 
 // ---- Invite list (coach only) ----
-// One row per person: email, Coach tick, and the players whose pages they may edit.
+// One row per person: email, user type, and the players whose pages they may edit.
+// Coach: everything. Parent: may invite guests. Player: her own sign-in. Guest: may look, nothing else.
+const TYPES=[['coach','Coach'],['parent','Parent'],['player','Player'],['guest','Guest']];
 const shortName=p=>p.first+(p.last?' '+p.last[0]+'.':'');
 const pickLabel=ids=>{const n=PLAYERS.filter(p=>ids.includes(p.id));return n.length?`Can edit: ${n.length>2?n.length+' players':n.map(shortName).join(', ')}`:'Can edit: nobody'};
 const personRow=(x={})=>{
-  const me=x.email===ME.email,fixed=MEMBERS.fixedCoaches.includes(x.email),ids=(x.players||[]).filter(id=>PLAYERS.some(p=>p.id===id));
+  const type=x.type||'parent',me=x.email===ME.email,fixed=MEMBERS.fixedCoaches.includes(x.email),ids=(x.players||[]).filter(id=>PLAYERS.some(p=>p.id===id));
   return `<div class="row" data-players="${esc(ids.join(','))}"><input type="email" aria-label="Email address" placeholder="Email address" maxlength="254" autocomplete="off" spellcheck="false" value="${esc(x.email||'')}"${me?' readonly':''}>
-    <label class="check"><input type="checkbox" data-coach${x.coach?' checked':''}${me||fixed?' disabled':''}>Coach</label>
-    <button type="button" class="pick${ids.length&&!x.coach?' on':''}" data-pick aria-haspopup="dialog"${x.coach?' disabled':''}>${x.coach?'Can edit: everyone':esc(pickLabel(ids))}</button>
-    ${me?'<span></span>':'<button type="button" data-drop>Remove</button>'}</div>`;
+    <select data-type aria-label="User type"${me||fixed?' disabled':''}>${TYPES.map(([k,l])=>`<option value="${k}"${k===type?' selected':''}>${l}</option>`).join('')}</select>
+    <button type="button" class="pick" data-pick aria-haspopup="dialog"></button>
+    ${me?'<span></span>':'<button type="button" data-drop>Remove</button>'}
+    ${x.host?`<small class="host" data-host>Guest of ${esc(x.host)}</small>`:''}</div>`;
 };
 const rowPlayers=r=>r.dataset.players?r.dataset.players.split(','):[];
-// A coach can edit every page, so the picker is switched off on a coach's row.
-const syncPick=r=>{const b=r.querySelector('[data-pick]'),coach=r.querySelector('[data-coach]').checked,ids=rowPlayers(r);
-  b.disabled=coach;b.textContent=coach?'Can edit: everyone':pickLabel(ids);b.classList.toggle('on',!coach&&ids.length>0)};
-$('invite-rows').addEventListener('change',e=>{if(e.target.matches('[data-coach]'))syncPick(e.target.closest('.row'))});
+const rowType=r=>r.querySelector('[data-type]').value;
+// A coach can edit every page and a guest none, so the picker is switched off on their rows.
+const syncPick=r=>{const b=r.querySelector('[data-pick]'),type=rowType(r),ids=rowPlayers(r),off=type==='coach'||type==='guest',host=r.querySelector('[data-host]');
+  b.disabled=off;b.textContent=type==='coach'?'Can edit: everyone':type==='guest'?'View only':pickLabel(ids);b.classList.toggle('on',!off&&ids.length>0);
+  if(host)host.hidden=type!=='guest'};
+$('invite-rows').addEventListener('change',e=>{if(e.target.matches('[data-type]'))syncPick(e.target.closest('.row'))});
 // Pop-up: tick the players whose pages this person may edit.
 const picker=$('picker');let pickRow=null;
 const openPicker=r=>{pickRow=r;const ids=rowPlayers(r);
@@ -277,26 +286,49 @@ $('picker-done').onclick=()=>{const ids=[...$('picker-list').querySelectorAll('i
   picker.close();say('invite-status','Press Save invite list to keep this change.')};
 const drawInvites=d=>{
   MEMBERS=d;
-  const emails=[...new Set([...d.coaches,...d.invited.map(x=>x.email)])];
-  $('invite-rows').innerHTML=emails.map(email=>personRow({email,coach:d.coaches.includes(email),players:PLAYERS.filter(p=>p.editors.includes(email)).map(p=>p.id)})).join('');
+  const info=new Map(d.invited.map(x=>[x.email,x]));
+  const all=[...new Set([...d.coaches,...d.invited.map(x=>x.email)])];
+  // Coaches first, then everyone else by address, each parent's guests right under that parent.
+  const hostOf=e=>{const h=!d.coaches.includes(e)&&(info.get(e)||{}).host;return h&&all.includes(h)?h:''};
+  const emails=all.filter(e=>!hostOf(e)).flatMap(e=>[e,...all.filter(g=>hostOf(g)===e)]);
+  $('invite-rows').innerHTML=emails.map(email=>{const coach=d.coaches.includes(email),x=info.get(email)||{};
+    return personRow({email,type:coach?'coach':x.type,host:coach?'':x.host,players:PLAYERS.filter(p=>p.editors.includes(email)).map(p=>p.id)})}).join('');
+  [...$('invite-rows').children].forEach(syncPick);
 };
 const loadInvites=async()=>{try{drawInvites(await api('/api/members'))}catch(e){say('invite-status',e.message)}};
-$('invite-add').onclick=()=>{$('invite-rows').insertAdjacentHTML('beforeend',personRow());$('invite-rows').lastElementChild.querySelector('input').focus()};
+$('invite-add').onclick=()=>{$('invite-rows').insertAdjacentHTML('beforeend',personRow());const r=$('invite-rows').lastElementChild;syncPick(r);r.querySelector('input').focus()};
 $('invite-rows').addEventListener('click',e=>{const k=e.target.closest('[data-pick]');if(k){openPicker(k.closest('.row'));return}
   const b=e.target.closest('[data-drop]');if(!b)return;b.closest('.row').remove();say('invite-status','Press Save invite list to keep this change.')});
 $('invite-form').onsubmit=async e=>{e.preventDefault();
-  const people=[...$('invite-rows').children].map(r=>({email:r.querySelector('input[type=email]').value.trim().toLowerCase(),coach:r.querySelector('[data-coach]').checked,
-    players:rowPlayers(r)})).filter(x=>x.email);
+  const people=[...$('invite-rows').children].map(r=>{const type=rowType(r);return {email:r.querySelector('input[type=email]').value.trim().toLowerCase(),type,
+    players:type==='guest'?[]:rowPlayers(r)}}).filter(x=>x.email);
   const bad=people.find(x=>!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.email));
   if(bad){say('invite-status',`"${bad.email}" doesn't look like an email address.`);return}
   try{say('invite-status','Saving…');
-    const d=await api('/api/members',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({people})});
+    // "seen" tells the server which addresses this page knew about, so a guest a parent added meanwhile isn't dropped.
+    const d=await api('/api/members',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({people,seen:MEMBERS.invited.map(x=>x.email)})});
     const had=PLAYERS.map(p=>p.email||'').join();
     await loadPlayers();drawInvites(d);
     // A player's email that came off the list is cleared on the roster too.
     if(PLAYERS.map(p=>p.email||'').join()!==had)drawRoster();
     say('invite-status',`Saved. ${d.invited.length} on the list. New people can sign in now.`)}
   catch(err){say('invite-status',err.message)}};
+
+// ---- Your guests (parents) ----
+// A parent can let someone look at the Squad and Photos, for example a grandparent. Changes save at once.
+const drawGuests=d=>{
+  $('guest-list').innerHTML=d.guests.length?d.guests.map(g=>`<li><span>${esc(g.email)}</span><button type="button" class="quiet" data-guest="${esc(g.email)}">Remove</button></li>`).join(''):'<li>No guests yet.</li>';
+  $('guest-count').textContent=`${d.guests.length} of ${d.max}`;
+};
+const loadGuests=async()=>{try{drawGuests(await api('/api/guests'))}catch(e){say('guest-status',e.message)}};
+const guestCall=(method,email)=>api('/api/guests',{method,headers:{'content-type':'application/json'},body:JSON.stringify({email})});
+$('guest-form').onsubmit=async e=>{e.preventDefault();
+  const email=$('guest-email').value.trim().toLowerCase();
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){say('guest-status','Please type their email address.');return}
+  try{say('guest-status','Saving…');drawGuests(await guestCall('POST',email));$('guest-email').value='';say('guest-status',`Added. ${email} can sign in now.`)}
+  catch(err){say('guest-status',err.message)}};
+$('guest-list').addEventListener('click',async e=>{const b=e.target.closest('[data-guest]');if(!b)return;
+  b.disabled=true;try{drawGuests(await guestCall('DELETE',b.dataset.guest));say('guest-status',`Removed ${b.dataset.guest}.`)}catch(err){b.disabled=false;say('guest-status',err.message)}});
 
 // ---- Roster (coach only) ----
 // One row per player: names, grade (the team is 6th to 8th grade) and, if she has one, her own email address.
@@ -323,8 +355,8 @@ const CHAT=[];let chatBusy=false;
 const initChat=()=>{
   if(!ME.chat)return;
   $('chat-open').hidden=false;
-  $('chat-hint').textContent=ME.member?'Ask about games, practices or rules. You can also tell me things the team should know, and I\'ll offer to save them.':'Ask about games, practices or flag football rules.';
-  $('chat-notes-open').hidden=!ME.member;
+  $('chat-hint').textContent=canAdd()?'Ask about games, practices or rules. You can also tell me things the team should know, and I\'ll offer to save them.':'Ask about games, practices or flag football rules.';
+  $('chat-notes-open').hidden=!canAdd();
 };
 const chatLog=$('chat-log');
 const bubble=(cls,text)=>{const d=document.createElement('div');d.className='msg '+cls;d.textContent=text;chatLog.append(d);chatLog.scrollTop=chatLog.scrollHeight;return d};

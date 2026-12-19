@@ -23,13 +23,17 @@ People sign in on the site itself: email address, then a one-time code sent by e
 
 ## Inviting families (day to day)
 
-Signed in as coach, open **Coach** in the menu and go to **Invite list**. Each person is one row: press **Add user**, type the email address, tick the players whose pages that person may edit (bio and photo), and press **Save invite list**. Tell them the site address. They press **Sign in**, enter that email address and type the code they're emailed. Only addresses on the list are ever sent a code. Removing a row and saving takes effect immediately.
+Signed in as coach, open **Coach** in the menu and go to **Invite list**. Each person is one row: press **Add user**, type the email address, pick the type, choose the players whose pages that person may edit (bio and photo), and press **Save invite list**. Tell them the site address. They press **Sign in**, enter that email address and type the code they're emailed. Only addresses on the list are ever sent a code. Removing a row and saving takes effect immediately.
 
 **Roster.** In the same Coach section, add, rename or remove players, pick each player's grade, and press **Save roster**. Removing a player also deletes that player's bio and photo.
 
 **Player sign-in.** To let a player sign in herself, type her email address on her roster row and save. That puts the address on the invite list and lets her edit her own page. Only coaches see it. Clear the address (or remove its row from the invite list) and save to take her access away.
 
-**Coaches.** Tick **Coach** on a person's row to give them the same rights as you; untick it to take them away. You can't remove yourself. If every coach is ever locked out, add a secret named `ADMIN_EMAILS` (your email address) to the Worker in the Cloudflare dashboard under Settings > Variables and Secrets.
+**User types.** **Parent** can see everything, add photos and team notes, and invite guests. **Player** is the same without inviting guests; her row appears by itself when you type her email on the roster. **Guest** can look at the Squad and Photos and nothing else.
+
+**Guests.** A signed-in parent has a **Guests** section on the site: they type a relative's email address and that person can sign in, up to 8 guests per parent. You see every guest on the invite list with "Guest of" and the parent's address, and can remove any of them. Removing a parent removes that parent's guests.
+
+**Coaches.** Set a person's type to **Coach** to give them the same rights as you; set it back to take them away. You can't remove yourself. If every coach is ever locked out, add a secret named `ADMIN_EMAILS` (your email address) to the Worker in the Cloudflare dashboard under Settings > Variables and Secrets.
 
 People stay signed in for 180 days on a device.
 

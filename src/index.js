@@ -3,8 +3,10 @@
 //
 // Public (no sign-in): the pages, the schedule, the logo, and questions to the team helper.
 // Members only: the Squad (roster, player pages) and Photos, plus changing the helper's notes.
-//   "Member" = signed in through Amazon Cognito (src/auth.js) AND on the coach's invite
+//   "Member" = signed in through Amazon Cognito (src/auth.js) AND on the invite
 //   list (src/members.js), or a coach. Nothing private is in ./public or anywhere in the code.
+//   Members have a type: coach, parent, player or guest. A guest may look and nothing else.
+//   A parent may invite guests (/api/guests).
 //
 // Storage (R2 bucket bound as PHOTOS):
 //   album/<time>-<rand>.jpg   season photos (any member can add)
@@ -15,10 +17,10 @@
 //   team/roster.json          the roster (src/team.js); a player's email is only sent to coaches
 //   kb/notes.json             the team helper's notes
 // Coaches (admins) can do everything. A player's "editors" can change that player's
-// nickname, bio and photo. Admins set who the editors are.
+// nickname, bio and photo. Admins set who the editors are. A guest is never an editor.
 
 import { getSession, handleAuth, cognitoConfig } from "./auth.js";
-import { roleOf, readMembers, updateMembers, setPeople, membersView, cleanEmail, adminList, syncPlayerEmails } from "./members.js";
+import { roleOf, readMembers, updateMembers, setPeople, membersView, cleanEmail, adminList, syncPlayerEmails, typeOf, listGuests, addGuest, removeGuest, MAX_GUESTS } from "./members.js";
 import { handleChat, handleKb } from "./chat.js";
 import { readRoster, saveRoster, dropRosterEmails } from "./team.js";
 
@@ -85,19 +87,35 @@ async function handle(request, env, url, user) {
     const email = user ? user.email : "";
     const role = await roleOf(env, email);
     const isAdmin = role.admin;
+    const guest = role.type === "guest"; // may look, may not add or change anything
     const noStore = { headers: { "cache-control": "no-store" } };
 
     // ---- Open to everyone ----
     if (path === "/api/me" && method === "GET") {
-      return Response.json({ loginReady: !!cognitoConfig(env), signedIn: !!email, email, member: role.member, admin: isAdmin, chat: !!env.AI }, noStore);
+      return Response.json({ loginReady: !!cognitoConfig(env), signedIn: !!email, email, member: role.member, admin: isAdmin, type: role.type, chat: !!env.AI }, noStore);
     }
-    if (path === "/api/chat" && method === "POST") return handleChat(request, env, { email, member: role.member });
+    if (path === "/api/chat" && method === "POST") return handleChat(request, env, { email, member: role.member && !guest });
 
     // ---- Everything below is for approved members ----
     if (!email) return new Response("Please sign in", { status: 401, ...noStore });
     if (!role.member) return new Response("This email isn't on the team's invite list", { status: 403, ...noStore });
 
-    if (path === "/api/kb") return handleKb(request, env, { email, admin: isAdmin });
+    if (path === "/api/kb") {
+      if (guest && method !== "GET") return forbidden();
+      return handleKb(request, env, { email, admin: isAdmin });
+    }
+
+    // A parent's own guests (a coach can use it too). { email } to add or remove one.
+    if (path === "/api/guests") {
+      if (role.type !== "parent" && !isAdmin) return forbidden();
+      if (!env.PHOTOS) return new Response("Storage isn't set up yet", { status: 503 });
+      if (method === "GET") return Response.json({ guests: await listGuests(env, email), max: MAX_GUESTS }, noStore);
+      if (method !== "POST" && method !== "DELETE") return new Response("Method not allowed", { status: 405 });
+      const body = await request.json().catch(() => null);
+      const done = await (method === "POST" ? addGuest : removeGuest)(env, email, body && body.email);
+      if (done.error) return bad(done.error);
+      return Response.json({ guests: done.guests, max: MAX_GUESTS }, noStore);
+    }
 
     if (path === "/api/members") {
       if (!isAdmin) return forbidden();
@@ -110,15 +128,16 @@ async function handle(request, env, url, user) {
         await forgetUninvited(env, email, m);
         return Response.json(await membersView(m, env), noStore);
       }
-      // Whole list at once: { people: [{ email, coach, players: [ids] }] }.
-      // "players" are the player pages that person may edit.
+      // Whole list at once: { people: [{ email, type, players: [ids] }], seen: [emails] }.
+      // "players" are the player pages that person may edit (never a guest).
       if (method === "PUT") {
         const body = await request.json().catch(() => null);
         const people = body && body.people;
-        const saved = await setPeople(env, email, people);
+        const saved = await setPeople(env, email, people, body && body.seen);
         if (saved.error) return bad(saved.error);
         for (const p of await readRoster(env)) {
-          const editors = people.filter((x) => Array.isArray(x.players) && x.players.includes(p.id)).map((x) => cleanEmail(x.email)).slice(0, MAX_EDITORS);
+          const editors = people.filter((x) => Array.isArray(x.players) && x.players.includes(p.id)).map((x) => cleanEmail(x.email))
+            .filter((e) => typeOf(saved.approved[e]) !== "guest").slice(0, MAX_EDITORS);
           const info = await readInfo(env, p.id);
           if ([...(info.editors || [])].sort().join() === [...editors].sort().join()) continue;
           await env.PHOTOS.put(`players/${p.id}.json`, JSON.stringify({ ...info, editors, updatedBy: email, updatedAt: new Date().toISOString() }), { httpMetadata: { contentType: "application/json" } });
@@ -164,6 +183,7 @@ async function handle(request, env, url, user) {
       }
 
       if (path === "/api/photos" && method === "POST") {
+        if (guest) return forbidden();
         const img = await readImage(request);
         if (img.error) return bad(img.error);
         const key = `album/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${img.ext}`;
@@ -179,7 +199,7 @@ async function handle(request, env, url, user) {
         if (!/^album\/[a-z0-9.-]+$/.test(key)) return notFound();
         const head = await env.PHOTOS.head(key);
         if (!head) return notFound();
-        if (!isAdmin && head.customMetadata?.by !== email) return forbidden();
+        if (guest || (!isAdmin && head.customMetadata?.by !== email)) return forbidden();
         await env.PHOTOS.delete(key);
         return Response.json({ ok: true });
       }
@@ -206,7 +226,7 @@ async function handle(request, env, url, user) {
             p.nick = info.nick || "";
             p.bio = info.bio || "";
             if (info.n != null) p.n = info.n;
-            p.canEdit = isAdmin || (info.editors || []).includes(email);
+            p.canEdit = isAdmin || (!guest && (info.editors || []).includes(email));
             if (isAdmin) p.editors = info.editors || [];
           })
         );
@@ -252,7 +272,7 @@ async function handle(request, env, url, user) {
       if (pm && ID_RE.test(pm[1])) {
         const id = pm[1];
         const info = await readInfo(env, id);
-        const canEdit = isAdmin || (info.editors || []).includes(email);
+        const canEdit = isAdmin || (!guest && (info.editors || []).includes(email));
 
         if (!pm[2] && method === "PUT") {
           if (!canEdit) return forbidden();

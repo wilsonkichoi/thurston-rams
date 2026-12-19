@@ -238,6 +238,14 @@ nav .account button:hover,nav .account button:focus-visible{background:#ffffff1f
 .roster-rows .row input[type=email]{grid-column:1/-1}.roster-rows .row select{order:1}.roster-rows .row button{order:2;justify-self:end}}
 .people-rows{display:grid;gap:0;max-width:720px;margin-top:14px}
 .people-rows .row{display:grid;grid-template-columns:1fr auto auto auto;gap:8px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.people-rows select{font:500 15px/1.5 Barlow,sans-serif;height:40px;padding:0 8px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.people-rows select:disabled{opacity:.6;cursor:default}
+.people-rows .host{grid-column:1/-1;color:var(--mute);font-size:14px;margin-top:-4px;overflow-wrap:anywhere}
+.guest-add{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center;max-width:720px;margin-top:14px}
+.guest-add input{flex:1 1 260px;font:16px/1.5 Barlow,sans-serif;padding:9px 11px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink);min-width:0}
+.guest-add .status{flex:1 0 100%}
+#guest-list{margin-top:8px}
+#guest-list .quiet{background:none;border:0;color:inherit;font:600 14px Barlow,sans-serif;text-decoration:underline;cursor:pointer;min-height:44px;padding:0 6px}
 .people-rows .pick{text-decoration:none;border:2px solid var(--line);border-radius:999px;padding:0 14px;min-height:36px;font-weight:500;white-space:nowrap}
 .people-rows .pick.on{border-color:currentColor}
 .people-rows .pick:disabled{opacity:.6;cursor:default}
@@ -305,7 +313,7 @@ footer p{margin:0;flex:1 1 260px}
   <div class="wrap">
     <a class="brand" href="#home" aria-label="Rams home"><img src="rams.webp" alt=""><b>Rams</b></a>
     <div class="links">
-      <a href="#home">Home</a><a href="#players">Squad</a><a href="#schedule">Schedule</a><a href="#photos">Photos</a><a href="#admin" id="nav-coach" hidden>Coach</a>
+      <a href="#home">Home</a><a href="#players">Squad</a><a href="#schedule">Schedule</a><a href="#photos">Photos</a><a href="#guests" id="nav-guests" hidden>Guests</a><a href="#admin" id="nav-coach" hidden>Coach</a>
     </div>
     <span class="account" id="account"></span>
   </div>
@@ -360,6 +368,19 @@ footer p{margin:0;flex:1 1 260px}
   </div>
 </section>
 
+<section class="band main" id="guests" hidden>
+  <div class="wrap">
+    <div class="head" style="display:flex;flex-wrap:wrap;gap:6px 20px;align-items:baseline"><h2>Your guests</h2><span class="note" id="guest-count"></span></div>
+    <p class="note" style="max-width:62ch;font-size:15px">Want a grandparent or another relative to see the Squad and Photos? Add their email address. They sign in with that address and a code we email them. Guests can look, but can't add or change anything. Coach can see who you invited.</p>
+    <form class="guest-add" id="guest-form" novalidate>
+      <input type="email" id="guest-email" aria-label="Guest's email address" placeholder="Guest's email address" maxlength="254" autocomplete="off" spellcheck="false">
+      <button type="submit" class="btn solid">Invite guest</button>
+      <span class="status" id="guest-status" role="status"></span>
+    </form>
+    <ul class="rows" id="guest-list"></ul>
+  </div>
+</section>
+
 <section class="band main" id="admin" hidden>
   <div class="wrap">
     <div class="head"><h2>Roster</h2></div>
@@ -370,7 +391,7 @@ footer p{margin:0;flex:1 1 260px}
     </form>
 
     <div class="head" style="margin-top:56px"><h2>Invite list</h2></div>
-    <p class="note" style="max-width:62ch;font-size:15px">Coach only. People on this list can open the Squad and Photos after they sign in with that email address. Everyone else sees only the public parts. Tick <b>Coach</b> to let someone edit the roster and this list. Press <b>Can edit</b> to choose the players whose pages that person may edit (bio and photo).</p>
+    <p class="note" style="max-width:62ch;font-size:15px">Coach only. People on this list can open the Squad and Photos after they sign in with that email address. Everyone else sees only the public parts. Pick each person's type: a <b>Coach</b> can edit the roster and this list, a <b>Parent</b> can invite guests, a <b>Player</b> signs in for herself, and a <b>Guest</b> can look but not add or change anything. Press <b>Can edit</b> to choose the players whose pages that person may edit (bio and photo).</p>
     <form id="invite-form" novalidate>
       <div class="people-rows" id="invite-rows"></div>
       <div class="tools"><button type="button" class="btn" id="invite-add">Add user</button><button type="submit" class="btn solid">Save invite list</button><span class="status" id="invite-status" role="status"></span></div>
