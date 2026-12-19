@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- Before changing this file, read docs/DIAGRAM.md: it explains how the picture is built and the rules it follows. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -24,6 +25,10 @@ h1{font-size:clamp(26px,4vw,38px);line-height:1.1;margin:0 0 6px}
 figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px;overflow-x:auto}
 svg{display:block;width:100%;min-width:640px;height:auto}
 figcaption{font-size:13px;color:var(--mute);padding:6px 8px 2px}
+/* Phones: drop the 640px floor so the whole picture fits the screen width. People zoom in with a pinch, so never switch zooming off in the viewport tag. */
+.pinch{display:none}
+@media(max-width:700px){svg{min-width:0}}
+@media(max-width:700px) and (pointer:coarse){.pinch{display:inline}}
 .zone{stroke-width:1.5;stroke-dasharray:6 5}
 .zone.cf{fill:var(--cf);stroke:var(--cfline)}.zone.aws{fill:var(--aws);stroke:var(--awsline)}.zone.gh{fill:var(--gh);stroke:var(--ghline)}
 .zlabel{font-size:12px;font-weight:700;letter-spacing:.06em;fill:var(--mute);text-transform:uppercase}
@@ -81,7 +86,7 @@ aside p{margin:0 0 12px;color:var(--mute);font-size:14px}
         <g id="tag" hidden><rect x="-60" y="-34" width="120" height="22" rx="11"/><text y="-19"></text></g>
         <circle id="dot" r="8" hidden/>
       </svg>
-      <figcaption>The browser only ever talks to the Worker. Everything private sits behind it.</figcaption>
+      <figcaption>The browser only ever talks to the Worker. Everything private sits behind it.<span class="pinch"> Pinch to zoom in.</span></figcaption>
     </figure>
 
     <aside>
