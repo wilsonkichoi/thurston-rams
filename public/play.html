@@ -46,6 +46,7 @@ button{font:inherit;color:inherit}
 .title .scoreline i{color:var(--gold);font-style:normal}
 .card{background:var(--deep);border:1px solid var(--line);border-radius:16px;padding:18px;display:grid;gap:12px}
 .card h2{font-size:28px;font-weight:800}
+.card h3.sub{font-size:22px;font-weight:800;margin-top:6px}
 .card label{font-weight:600;font-size:15px;margin-bottom:-6px}
 .card select{font:600 17px Barlow,sans-serif;min-height:48px;padding:0 12px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
 .lookrow{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr);gap:12px;align-items:center}
@@ -174,28 +175,51 @@ button{font:inherit;color:inherit}
 .routes em{display:inline-block;font-style:normal;font-size:11px;font-weight:600;color:#0f1a2e;background:var(--gold);border-radius:5px;padding:1px 5px;white-space:nowrap}
 .routes small{display:block;color:var(--mute);font-size:12px;margin-top:2px}
 .routes button[aria-pressed=true]{border-color:var(--gold)}
-/* the step-by-step tutorial */
-.tut{position:fixed;inset:0;z-index:30;background:#040c1fd9;display:grid;place-items:end center;padding:0}
-.tut-in{width:min(560px,100%);max-height:92dvh;overflow-y:auto;background:var(--deep);border:1px solid var(--line);border-bottom:0;border-radius:18px 18px 0 0;padding:12px 16px max(16px,env(safe-area-inset-bottom));display:grid;gap:10px}
-@media(min-height:700px) and (min-width:600px){.tut{place-items:center}.tut-in{border-radius:18px;border-bottom:1px solid var(--line)}}
-.tut-step{font:700 12px Silkscreen,"Barlow Condensed",sans-serif;color:var(--gold);letter-spacing:.04em}
-.tut-in h3{font-size:32px;font-weight:800}
-.tut-body{display:grid;gap:10px;font-size:16px;line-height:1.45}
-.tut-body p{margin:0}
-.tut-body b{color:var(--gold);font-weight:600}
-.tut-body em{font-style:normal;font-size:12px;font-weight:600;color:#0f1a2e;background:var(--gold);border-radius:5px;padding:1px 5px}
-.tut-body h4{margin:4px 0 -2px;font:800 18px "Barlow Condensed",sans-serif;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
-.tut-tip{color:var(--mute);border-left:3px solid var(--gold);padding-left:10px}
-.tut-move{display:grid;grid-template-columns:32px minmax(0,1fr);gap:10px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--bg)}
-.tut-move img{image-rendering:pixelated;margin-top:2px}
-.tut-move p{font-size:14.5px;color:var(--ink)}
-.tut-move b{font:800 19px "Barlow Condensed",sans-serif;color:var(--ink)}
-.tut-move i{font-style:normal;font-size:12px;font-weight:600;color:var(--gold);margin-left:4px}
-.tut-dots{display:flex;gap:6px;justify-content:center}
-.tut-dots i{width:8px;height:8px;border-radius:50%;background:var(--line)}
-.tut-dots i.on{background:var(--gold)}
-.tut-nav{display:grid;grid-template-columns:1fr 2fr;gap:10px}
-.tut-nav .btn{min-height:50px}
+/* your five, abilities, substitutions */
+.teamhead{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
+.team{display:grid;gap:6px}
+.pl{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;align-items:center;text-align:left;min-height:54px;padding:5px 8px;border-radius:12px;border:2px solid var(--line);background:var(--bg);cursor:pointer;line-height:1.2}
+.pl .pos{font:700 10px/1.2 Silkscreen,"Barlow Condensed",sans-serif;font-style:normal;text-align:center;color:var(--mute);text-transform:uppercase}
+.pl .who b{display:block;font-weight:600;font-size:15.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl .who small{color:var(--mute);font-size:12.5px}
+.pl[aria-pressed=true]{border-color:var(--gold);background:#16346e}
+.pl[aria-pressed=true] .pos{color:var(--gold)}
+.pl[aria-pressed=true] .who small{color:var(--gold)}
+.abils{display:grid;grid-template-columns:auto auto;gap:2px 8px}
+.abils>span{display:flex;align-items:center;gap:4px}
+.abils small{font:700 9px Silkscreen,Barlow,sans-serif;color:var(--mute);width:24px}
+.abils u{display:flex;gap:2px;text-decoration:none}
+.abils u i{width:6px;height:9px;border-radius:2px;background:var(--line)}
+.abils u i.on{background:var(--gold)}
+.subs-in h4{margin:10px 0 6px;font:800 16px "Barlow Condensed",sans-serif;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+.subs-in .btn.big{margin-top:10px}
+.hintrow{display:flex;align-items:center;justify-content:center;gap:10px;min-height:26px}
+.subs{flex:none;font:700 11px Silkscreen,"Barlow Condensed",sans-serif;min-height:26px;padding:0 10px;border-radius:8px;border:2px solid var(--line);background:var(--deep);color:var(--gold);cursor:pointer}
+.snaprow.solo{grid-template-columns:1fr}
+.ready-note{margin:0;padding:12px 16px;border-radius:14px;background:var(--gold);color:#0f1a2e;font-size:16px}
+/* first game on this phone: practice first? */
+.ask{position:fixed;inset:0;z-index:30;background:#040c1fd9;display:grid;place-items:center;padding:16px}
+.ask-in{width:min(420px,100%);background:var(--deep);border:1px solid var(--line);border-radius:18px;padding:20px;display:grid;gap:12px}
+.ask-in h3{font-size:32px;font-weight:800}
+.ask-in p{margin:0;color:var(--mute)}
+/* "Show me how": Coach's words, the arrow over the button to tap, the ring to put a finger on */
+.coach{position:absolute;left:8px;right:8px;top:84px;z-index:6;max-width:520px;margin-inline:auto;background:#fffdf2;color:#0f1a2e;border:3px solid var(--gold);border-radius:14px;padding:8px 12px 9px;box-shadow:0 8px 0 #0006,0 14px 30px #000a;pointer-events:none}
+.coach>b{position:absolute;top:-12px;left:12px;background:var(--gold);border-radius:6px;padding:1px 8px;font:700 11px/18px Silkscreen,"Barlow Condensed",sans-serif;text-transform:uppercase}
+.coach p{margin:4px 0 0;font-size:16px;line-height:1.35;font-weight:500}
+.coach p b{font-weight:700;color:#1f4fa0}
+.coach small{display:flex;gap:6px;margin-top:6px}
+.coach small i{font-style:normal;font-size:11px;font-weight:600;color:#6b7387;border:1px solid #c9cfdd;border-radius:999px;padding:0 8px}
+.coach small i.on{background:#0f2a5c;border-color:#0f2a5c;color:#fff}
+.coach.no{animation:coach-no .35s}
+@keyframes coach-no{0%,100%{transform:translateX(0)}25%{transform:translateX(-7px)}75%{transform:translateX(7px)}}
+.g-on{outline:4px solid #fff!important;outline-offset:2px;box-shadow:0 0 0 8px #f2c81e99,0 0 26px 10px #f2c81e!important;position:relative;z-index:2}
+.g-arrow{position:absolute;z-index:7;width:0;height:0;margin:-30px 0 0 -14px;border:14px solid transparent;border-top:20px solid var(--gold);border-bottom:0;filter:drop-shadow(0 3px 0 #000) drop-shadow(0 0 6px #000);pointer-events:none;animation:g-bounce .7s ease-in-out infinite}
+@keyframes g-bounce{0%,100%{transform:translateY(-6px)}50%{transform:translateY(4px)}}
+.g-spot{position:absolute;z-index:5;width:84px;height:84px;margin:-42px 0 0 -42px;border-radius:50%;border:4px solid #fff;background:#f2c81e66;box-shadow:0 0 0 6px #f2c81ecc,0 0 30px 8px #f2c81e;pointer-events:none;display:grid;place-items:center;animation:g-pulse .9s ease-in-out infinite}
+.g-spot b{font:700 10px/1.1 Silkscreen,"Barlow Condensed",sans-serif;color:#0f1a2e;text-align:center;text-transform:uppercase;background:#fffdf2;border-radius:6px;padding:2px 5px}
+@keyframes g-pulse{0%,100%{transform:scale(.85)}50%{transform:scale(1.08)}}
+@media(prefers-reduced-motion:reduce){.g-arrow,.g-spot,.coach.no{animation:none}}
+@media(max-width:370px){.pl{grid-template-columns:36px minmax(0,1fr) auto;padding:5px 6px}.abils small{width:22px}.abils u i{width:5px}.coach p{font-size:15px}}
 .quiet a{color:var(--gold);font-weight:600}
 @media(max-width:370px){.downbar{font-size:12px;gap:6px;padding-inline:8px}.side{font-size:10px;padding:0 5px}.score{font-size:19px;gap:5px}.score b{font-size:10px}.drive{font-size:10px}.hud{gap:8px}}
 @media(max-height:620px){.panelwrap{height:158px}.recv4 button{min-height:50px}.recv4.throw button{min-height:78px}.btn.big{min-height:46px}}

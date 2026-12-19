@@ -7,7 +7,7 @@
 Team site for the Rams (Girls 6th–8th grade, Winter Flag 2027). The schedule and the team helper (chatbot) are public. So is Rams Drive, a flag football game, played with made-up players. The squad with player pages, the photos, and the game with our own squad and its leaderboard are for invited team families and the guests they invite (view only), who sign in with their email address and a 6-digit emailed code (Amazon Cognito, no passwords).
 
 - `public/` – the public site (`index.html`, `app.js`, `schedule.js` with practices and game days). No player names in here.
-- `public/play.html`, `public/game/` – Rams Drive, a pixel-art flag football game on the league's field and rules, with music and sound. Anyone can play with made-up players; signed-in team members play with the squad and get a leaderboard (`src/game.js`)
+- `public/play.html`, `public/game/` – Rams Drive, a pixel-art flag football game on the league's field and rules, with music and sound. Anyone can play with made-up players; signed-in team members play with the squad and get a leaderboard (`src/game.js`), which the home page also shows, without names for visitors
 - `src/index.js` – Worker: routes, security headers, photos and player pages for members
 - `src/auth.js` – Cognito sign-in; `src/members.js` – the coach's invite list
 - `src/chat.js` – team helper and its notes; `src/rules.js` – rules digest; `src/team.js` – roster storage (the roster itself lives in Cloudflare storage and is edited on the site)
