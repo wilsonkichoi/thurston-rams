@@ -48,7 +48,7 @@ Live at `https://thurston-rams.42init.workers.dev`.
 | `aws/cognito.yaml` | Cognito user pool and app client |
 | `wrangler.jsonc` | Worker config, bindings and the non-secret vars |
 | `test/site.test.mjs`, `test/helpers.mjs` | Tests with in-memory fakes for R2, Cognito and Workers AI |
-| `docs/` | Architecture write-up and the animated diagram source |
+| `docs/` | Architecture write-up and the animated diagram source. Before changing the diagram, read `docs/DIAGRAM.md`. Update the diagram only when the owner asks |
 
 ## Routes
 
