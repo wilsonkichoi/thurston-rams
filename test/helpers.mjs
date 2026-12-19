@@ -76,10 +76,16 @@ export async function fakeCognito() {
         return email ? Response.json({ AuthenticationResult: { IdToken: await sign({ email, auth_time: began.get(b.AuthParameters.REFRESH_TOKEN) }), AccessToken: "at:" + email } }) : err("NotAuthorizedException");
       }
       const email = b.AuthParameters.USERNAME, u = state.users.get(email);
-      if (!u) return err("UserNotFoundException");
+      // As the real service answers (checked 2026-12-19): with no challenge named it offers the
+      // choices whatever the account's state; a half signed-up account is only refused as
+      // "not confirmed" once the right password is given.
+      if (!b.AuthParameters.PREFERRED_CHALLENGE && !b.Session) return Response.json({ ChallengeName: "SELECT_CHALLENGE", AvailableChallenges: ["PASSWORD_SRP", "PASSWORD", "EMAIL_OTP"], Session: "select" });
+      if (!u) return err("NotAuthorizedException");
+      if (b.AuthParameters.PREFERRED_CHALLENGE === "PASSWORD") {
+        if (state.noPassword || b.AuthParameters.PASSWORD !== u.password) return err("NotAuthorizedException");
+        return u.confirmed ? Response.json(await tokens(email)) : err("UserNotConfirmedException");
+      }
       if (!u.confirmed) return err("UserNotConfirmedException");
-      if (b.AuthParameters.PREFERRED_CHALLENGE === "PASSWORD") return !state.noPassword && b.AuthParameters.PASSWORD === u.password ? Response.json(await tokens(email)) : err("NotAuthorizedException");
-      if (!b.AuthParameters.PREFERRED_CHALLENGE && !b.Session) return Response.json({ ChallengeName: "SELECT_CHALLENGE", AvailableChallenges: ["PASSWORD", "EMAIL_OTP"], Session: "select" });
       if (b.Session) return b.Session === "confirmed:" + email ? Response.json(await tokens(email)) : err("NotAuthorizedException");
       const session = "otp-" + crypto.randomUUID(), code = digits(8);
       state.otps.set(session, { email, code }); state.sent.push({ to: email, code, kind: "otp" });
@@ -95,7 +101,9 @@ export async function fakeCognito() {
     async ForgotPassword(b) {
       const u = state.users.get(b.Username);
       if (state.noRecovery) return err("LimitExceededException");
-      if (!u || !u.confirmed) return Response.json({ CodeDeliveryDetails: {} }); // pretends, sends nothing
+      if (!u) return Response.json({ CodeDeliveryDetails: {} }); // pretends, sends nothing
+      // The real service's answer for a half signed-up account (checked 2026-12-19).
+      if (!u.confirmed) return err("InvalidParameterException");
       u.reset = digits(6); state.sent.push({ to: b.Username, code: u.reset, kind: "reset" });
       return Response.json({ CodeDeliveryDetails: {} });
     },

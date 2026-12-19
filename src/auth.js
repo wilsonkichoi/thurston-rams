@@ -230,32 +230,31 @@ export async function handleAuth(request, env, isInvited) {
     let flow;
     if (up.ok) flow = { email, mode: "signup", session: up.data.Session || "" };
     else if (up.error === "UsernameExistsException") {
-      // Been here before. Ask without sending anything, to see what state the account is in.
-      const probe = await cognito(cfg, "InitiateAuth", { AuthFlow: "USER_AUTH", AuthParameters: { USERNAME: email } });
-      if (!probe.ok && probe.error === "UserNotConfirmedException") {
-        // A sign-up for this address was started earlier and never finished. That may have been
-        // this person, or a stranger calling Cognito directly, in which case the stranger chose
-        // the account's password. Keep the address shut until that password has been replaced.
+      // Been here before. A 6-digit code, like the first time. Cognito's own sign-in code
+      // (EMAIL_OTP) is always 8 digits, so we use its account-recovery code instead: typing it
+      // proves the person owns the address, the throwaway password is replaced with a new one,
+      // and that signs in.
+      const fp = await cognito(cfg, "ForgotPassword", { Username: email });
+      if (fp.ok) flow = { email, mode: "reset" };
+      else if (fp.error === "InvalidParameterException" || fp.error === "UserNotConfirmedException") {
+        // Cognito refuses a recovery code when the account's address was never confirmed: a
+        // sign-up for it was started earlier and never finished. That may have been this person
+        // (they asked for a code and didn't type it), or a stranger calling Cognito directly, in
+        // which case the stranger chose the account's password. Send a fresh confirmation code,
+        // and keep the address shut until that password has been replaced (see "Holds").
         if (!env.PHOTOS) return startFailed({ error: "NoStorageForHold", message: "" });
         await putHold(env, email, CLOSED);
         const again = await cognito(cfg, "ResendConfirmationCode", { Username: email });
         if (!again.ok) return startFailed(again);
         flow = { email, mode: "signup", session: "" };
       } else {
-        // A 6-digit code, like the first time. Cognito's own sign-in code (EMAIL_OTP) is always
-        // 8 digits, so we use its account-recovery code instead: typing it proves the person
-        // owns the address, the throwaway password is replaced with a new one, and that signs in.
-        const fp = await cognito(cfg, "ForgotPassword", { Username: email });
-        if (fp.ok) flow = { email, mode: "reset" };
-        else {
-          // Recovery codes unavailable (for example too many in an hour): fall back to the 8-digit code.
-          console.error("recovery code failed", fp.error, fp.message);
-          // Not for an address on hold: only a recovery code replaces the password.
-          if ((await getHold(env, email)) === CLOSED) return startFailed(fp);
-          const r = await cognito(cfg, "InitiateAuth", { AuthFlow: "USER_AUTH", AuthParameters: { USERNAME: email, PREFERRED_CHALLENGE: "EMAIL_OTP" } });
-          if (r.ok && r.data.ChallengeName === "EMAIL_OTP" && r.data.Session) flow = { email, mode: "otp", session: r.data.Session };
-          else return startFailed(r);
-        }
+        // Recovery codes unavailable (for example too many in an hour): fall back to the 8-digit code.
+        console.error("recovery code failed", fp.error, fp.message);
+        // Not for an address on hold: only a recovery code replaces the password.
+        if ((await getHold(env, email)) === CLOSED) return startFailed(fp);
+        const r = await cognito(cfg, "InitiateAuth", { AuthFlow: "USER_AUTH", AuthParameters: { USERNAME: email, PREFERRED_CHALLENGE: "EMAIL_OTP" } });
+        if (r.ok && r.data.ChallengeName === "EMAIL_OTP" && r.data.Session) flow = { email, mode: "otp", session: r.data.Session };
+        else return startFailed(r);
       }
     } else return startFailed(up);
     return reply({ ok: true, message: SENT }, 200, [setCookie(FLOW_COOKIE, packFlow(flow), 900)]);
