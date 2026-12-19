@@ -60,6 +60,11 @@ export function createView(cv, opt = {}) {
     const dy = (CAM_H * (q * SIN + COS)) / den, depth = dy * COS + CAM_H * SIN, x = cam.x + ((sx - CX) / F) * depth, y = cam.y + dy;
     return flip ? { x: W - x, y: L - y } : { x, y };
   }
+  // A spot on the grass to a point on the page (CSS pixels), the other way round.
+  function screen(p) {
+    const r = cv.getBoundingClientRect(), [sx, sy] = proj(...tv(p));
+    return { x: r.left + (sx / LW) * r.width, y: r.top + (sy / LH) * r.height };
+  }
   // The receiver whose picture is closest to a tap, however far away the tap is.
   function nearestOnScreen(clientX, clientY, list) {
     const r = cv.getBoundingClientRect(), sx = ((clientX - r.left) / r.width) * LW, sy = ((clientY - r.top) / r.height) * LH;
@@ -568,7 +573,7 @@ export function createView(cv, opt = {}) {
   }
 
   return {
-    resize, draw, ground, nearestOnScreen, burst, party,
+    resize, draw, ground, screen, nearestOnScreen, burst, party,
     banner(text, sub = "", col = "#ffffff", secs = 1.4) { banner = { text, sub, col, at: t, until: t + secs }; },
     callOut(text, col = GOLD, secs = 1) { call = { text, col, at: t, until: t + secs }; },
     clear() { banner = null; call = null; boost = null; },

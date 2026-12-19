@@ -296,7 +296,7 @@ test("whole games finish, 3 drives a side, and the result is one the leaderboard
   assert.ok(wins <= 12, `random routes and throws should mostly lose, won ${wins} of 40`);
 });
 
-test("the lineup comes from the roster: you play, the others rotate, and nobody is rated", async () => {
+test("the lineup comes from the roster: you play, the others rotate, and nobody is rated", () => {
   const roster = ["Ann", "Bea", "Cal", "Dee", "Eve", "Fay", "Gia"].map((first, i) => ({ id: first.toLowerCase(), first, last: "Zz", n: i === 0 ? 4 : null }));
   const g = E.createGame({ auto: false, seed: 2, roster, qbId: "cal" });
   assert.equal(g.lineup.length, 5);
@@ -309,9 +309,130 @@ test("the lineup comes from the roster: you play, the others rotate, and nobody 
   assert.equal(seen.size, 7, "everyone gets on the field");
   assert.equal(E.createGame({ auto: false, seed: 1, roster: roster.slice(0, 2), qbId: "ann" }).lineup.length, 5, "a short roster is filled up");
   assert.equal(E.createGame({ auto: false, seed: 1 }).lineup[0].first, "You");
-  // No per-player numbers anywhere in the engine: everyone on a team moves alike.
-  const src = await readFile(new URL("../public/game/engine.js", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /rating|skill\b|speedOf/i);
+  // Left alone, everyone is average: nobody on the roster is rated in the code.
+  for (const p of g.lineup) assert.deepEqual(p.a, { speed: 3, arm: 3, hands: 3, def: 3 });
+});
+
+test("abilities are dealt by chance for each game, add up the same for everyone, and are never the roster's", async () => {
+  const totals = new Set(), seen = new Set();
+  for (let seed = 1; seed <= 30; seed++) {
+    const deal = E.dealAbilities(8, E.rng(seed));
+    assert.equal(deal.length, 8);
+    for (const a of deal) {
+      assert.deepEqual(Object.keys(a), E.ABILITY_IDS);
+      for (const k of E.ABILITY_IDS) assert.ok(Number.isInteger(a[k]) && a[k] >= 1 && a[k] <= 5);
+      totals.add(a.speed + a.arm + a.hands + a.def);
+      assert.equal(typeof E.abilityLabel(a), "string");
+    }
+    seen.add(JSON.stringify(deal[0]));
+  }
+  assert.deepEqual([...totals], [12], "nobody is better overall");
+  assert.ok(seen.size > 8, "the same player gets different abilities from game to game");
+  assert.equal(E.abilityLabel({ speed: 5, arm: 2, hands: 3, def: 2 }), "Speedster");
+  assert.equal(E.abilityLabel({ speed: 3, arm: 3, hands: 3, def: 3 }), "All-rounder");
+  // Nothing about abilities is stored or sent by the server, and the page deals them itself.
+  for (const f of ["../src/game.js", "../src/team.js", "../src/index.js"]) assert.doesNotMatch(await readFile(new URL(f, import.meta.url), "utf8"), /dealAbilities|abilit/i, f);
+  assert.match(await readFile(new URL("../public/game/main.js", import.meta.url), "utf8"), /E\.dealAbilities\(S\.roster\.length\)/);
+  // Junk abilities from outside are ignored.
+  const g = E.createGame({ auto: false, seed: 1, roster: [{ id: "a", first: "Ann", a: { speed: 99, arm: 3, hands: 3, def: 3 } }], qbId: "a" });
+  assert.deepEqual(g.lineup[0].a, { speed: 3, arm: 3, hands: 3, def: 3 });
+});
+
+test("abilities change the play: speed gets her further, an arm throws faster, hands hold on, defense reaches further", () => {
+  const team = (a) => ["Ann", "Bea", "Cal", "Dee", "Eve"].map((first, i) => ({ id: first.toLowerCase(), first, last: "Zz", n: i, a: { speed: 3, arm: 3, hands: 3, def: 3, ...a } }));
+  const play = (a, { route = "go", at = 1.2, seed = 5, look = { press: false, shade: 0 } } = {}) => {
+    const g = E.createGame({ auto: false, seed, roster: team(a), qbId: "ann" });
+    g.specials.them = NO_MOVES();
+    E.setDefense(g, { deep: true, rush: false, rushX: 18, looks: [look, look, look] });
+    for (const r of E.RECEIVERS) E.setRoute(g, r, r === "C" ? "hitch" : route);
+    E.snap(g);
+    return g;
+  };
+  // Speed: after one second of a Go route the fast receiver is further up the field.
+  const yAt = (a) => { const g = play(a); for (let n = 0; n < 60; n++) E.tick(g, E.STEP); return g.play.off[2].y; };
+  assert.ok(yAt({ speed: 5 }) > yAt({ speed: 3 }) + 0.4 && yAt({ speed: 3 }) > yAt({ speed: 1 }) + 0.4, `${yAt({ speed: 1 })} < ${yAt({ speed: 3 })} < ${yAt({ speed: 5 })}`);
+  // Arm: the same throw gets there sooner.
+  const flight = (a) => { const g = play(a); for (let n = 0; n < 72; n++) E.tick(g, E.STEP); E.throwTo(g, 2); return g.play.ball.T; };
+  assert.ok(flight({ arm: 5 }) < flight({ arm: 3 }) && flight({ arm: 3 }) < flight({ arm: 1 }));
+  // Hands: thrown into tight coverage many times, good hands catch more of them.
+  const catches = (a) => { let n = 0; for (let seed = 1; seed <= 60; seed++) { const g = play(a, { route: "hitch", at: 1.3, seed, look: { press: true, shade: 0 } }); let thrown = false; run(g, (g) => { if (!thrown && g.play.t >= 1.3) thrown = E.throwTo(g, 2); }); if (g.result.kind === "down" || g.result.kind === "td") n++; } return n; };
+  const [poor, sure] = [catches({ hands: 1 }), catches({ hands: 5 })];
+  assert.ok(sure > poor + 5, `hands 1 caught ${poor} of 60, hands 5 caught ${sure}`);
+  // Defense: your defenders reach further for the flag. The Visitors stay average whatever your team has.
+  const onD = (a) => { const g = play(a); g.result = { end: "downs" }; g.mode = "dead"; E.next(g); return g; };
+  const d5 = onD({ def: 5 }), d1 = onD({ def: 1 });
+  assert.equal(d5.poss, "them");
+  for (const d of d5.play.def) assert.equal(d.ab.def, 5);
+  for (const o of d5.play.off) assert.deepEqual(o.ab, { speed: 3, arm: 3, hands: 3, def: 3 });
+  for (const d of play({ speed: 5 }).play.def) assert.deepEqual(d.ab, { speed: 3, arm: 3, hands: 3, def: 3 }, "the Visitors' defense is average");
+  assert.ok(d5 && d1);
+});
+
+test("you pick your five, and substitute between plays: off the bench, or two players swapping spots", () => {
+  const roster = ["Ann", "Bea", "Cal", "Dee", "Eve", "Fay", "Gia"].map((first, i) => ({ id: first.toLowerCase(), first, last: "Zz", n: i, a: { speed: 1 + (i % 5), arm: 3, hands: 3, def: 3 } }));
+  const g = E.createGame({ auto: false, seed: 3, roster, qbId: "cal", five: ["cal", "gia", "ann", "fay", "bea"] });
+  const ids = () => g.lineup.map((p) => p.id);
+  assert.deepEqual(ids(), ["cal", "gia", "ann", "fay", "bea"], "the five you picked, in your order");
+  assert.deepEqual(E.bench(g).map((p) => p.id), ["dee", "eve"]);
+  // Off the bench.
+  assert.equal(E.substitute(g, 2, "eve"), true);
+  assert.deepEqual(ids(), ["cal", "gia", "eve", "fay", "bea"]);
+  assert.equal(g.play.off[2].ab.speed, 5, "she brings her own abilities to that spot");
+  assert.deepEqual(E.bench(g).map((p) => p.id), ["ann", "dee"]);
+  // Two on the field swap spots, the quarterback too.
+  assert.equal(E.substitute(g, 0, "bea"), true);
+  assert.deepEqual(ids(), ["bea", "gia", "eve", "fay", "cal"]);
+  assert.equal(E.swapSpots(g, 1, 3), true);
+  assert.deepEqual(ids(), ["bea", "fay", "eve", "gia", "cal"]);
+  assert.equal(E.substitute(g, 1, "nobody"), false);
+  assert.equal(E.substitute(g, 1, "fay"), false, "already there");
+  // Not while the play is running.
+  E.snap(g);
+  assert.equal(E.substitute(g, 1, "ann"), false);
+  assert.equal(E.swapSpots(g, 1, 2), false);
+  // Your five stay as you left them, drive after drive, and on defense too.
+  let guard = 0;
+  while (g.mode !== "over" && guard++ < 400) {
+    if (g.mode === "xp") { E.chooseXp(g, 1); continue; }
+    if (g.mode === "dead") { E.next(g); continue; }
+    assert.deepEqual(ids(), ["bea", "fay", "eve", "gia", "cal"]);
+    if (g.poss === "them") { assert.equal(g.play.def.find((d) => d.human).name, "Bea"); assert.equal(g.play.def.find((d) => d.cover === 2 && d.role === "CB").ab.speed, 5); }
+    E.snap(g); run(g, (g) => { if (g.poss === "us" && g.play.phase === "pocket" && g.play.t > 1.1) E.throwTo(g, 2); });
+  }
+  assert.equal(g.mode, "over");
+  // A substitution on defense: the new player's name and abilities are on the field at once.
+  const d = E.createGame({ auto: false, seed: 3, roster, qbId: "cal", five: ["cal", "gia", "ann", "fay", "bea"] });
+  E.practiceDrive(d, "them");
+  assert.equal(E.substitute(d, 3, "eve"), true);
+  assert.equal(d.play.def.find((x) => x.cover === 3 && x.role === "CB").name, "Eve");
+  // Without a pick of your own the five still rotate by chance, drive by drive.
+  const auto = new Set();
+  for (let seed = 1; seed <= 12; seed++) for (const p of E.createGame({ auto: false, seed, roster, qbId: "cal" }).lineup) auto.add(p.id);
+  assert.equal(auto.size, 7);
+});
+
+test("the practice (Show me how) lines up a fresh drive for either side without touching the score", () => {
+  const g = E.createGame({ auto: false, seed: 7 });
+  E.practiceDrive(g, "them");
+  assert.deepEqual([g.poss, g.mode, g.drive.los, g.drive.down], ["them", "call", E.FIELD.START, 1]);
+  E.practiceDrive(g, "us");
+  assert.deepEqual([g.poss, g.mode, g.drive.los], ["us", "call", E.FIELD.START]);
+  // The first practice play: the route Coach asks for gets open against the look he sets, every time.
+  for (let seed = 1; seed <= 10; seed++) {
+    const p = E.createGame({ auto: false, seed });
+    p.specials.them = NO_MOVES();
+    E.practiceDrive(p, "us");
+    const press = { press: true, shade: 0 };
+    E.setDefense(p, { deep: false, rush: true, rushX: 18, looks: [{ press: true, shade: 1 }, press, press] });
+    assert.ok(E.goodRoutes({ press: true, shade: 1 }, false).includes("in"));
+    E.setRoute(p, "X", "in");
+    E.snap(p);
+    let thrown = false;
+    run(p, (p) => { if (!thrown && p.play.t >= 1.5) thrown = E.throwTo(p, 2); });
+    assert.equal(p.result.kind, "down", `seed ${seed}`);
+    assert.ok(p.result.yards >= 6);
+    assert.deepEqual(p.score, { us: 0, them: 0 });
+  }
 });
 
 test("special moves: three for offense, three for defense, each once a game", () => {
@@ -527,7 +648,7 @@ test("leaderboard: wins first, then points difference, then completion rate; nam
   assert.equal(first.status, 200);
   const d = await first.json();
   assert.equal(d.saved, true);
-  assert.deepEqual(d.board, [{ name: "Sam Z.", g: 1, w: 1, l: 0, t: 0, diff: 8, pct: 73, you: true }]);
+  assert.deepEqual(d.board, [{ name: "Sam Z.", g: 1, w: 1, l: 0, t: 0, pf: 14, td: 2, diff: 8, pct: 73, you: true }]);
   assert.deepEqual([d.me.g, d.me.w, d.me.yds, d.me.pulls, d.me.place], [1, 1, 90, 3, 1]);
   assert.equal((await post(b.sam, RESULT)).status, 429, "one result a minute at most");
 
@@ -544,6 +665,20 @@ test("leaderboard: wins first, then points difference, then completion rate; nam
     ["Rams family", "1-0-0", 8, 55, true],
     ["Coach", "0-1-1", -13, 73, false],
   ]);
+  // The home page's board for people who are not signed in: the same rows in the same order, numbers only.
+  for (const who of [browser(worker, env), (() => { const x = browser(worker, env); return x; })()]) {
+    const r = await who.call("/api/board");
+    assert.equal(r.status, 200);
+    const text = await r.text(), pub = JSON.parse(text);
+    assert.equal(pub.names, false);
+    assert.deepEqual(pub.board.map((x) => [`${x.w}-${x.l}-${x.t}`, x.pf, x.td, x.diff, x.pct]), [["1-0-0", 20, 3, 20, 73], ["1-0-0", 14, 2, 8, 73], ["1-0-0", 14, 2, 8, 55], ["0-1-1", 6, 1, -13, 73]]);
+    assert.deepEqual(Object.keys(pub.board[0]).sort(), ["diff", "g", "l", "pct", "pf", "t", "td", "w"], "nothing but numbers in a row");
+    assert.doesNotMatch(text, /Sam|Pat|Zz|Coach|family|@|"name"|you/i, "no names, no addresses, nothing that says who a row is");
+  }
+  const stranger = browser(worker, env);
+  stranger.jar.set("__Host-rams_id", await cognito.sign({ email: "stranger@example.com" }));
+  assert.doesNotMatch(await (await stranger.call("/api/board")).text(), /Sam|Pat|Zz|Coach|family|@/, "signed in but not invited: still no names");
+  assert.equal((await browser(worker, env).call("/api/board", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(RESULT) })).status, 401, "nothing can be saved there");
   // A second win puts Sam on top whatever the difference, and her totals add up.
   rewind(env);
   const again = await (await post(b.sam, { ...RESULT, us: 7, them: 6, td: 1, yds: 40 })).json();

@@ -46,10 +46,24 @@ const pctOf = (r) => (r.att ? Math.round((100 * r.comp) / r.att) : 0);
 // Most wins first. Level on wins: the better points difference, then the better completion rate, then fewer games.
 const rank = (a, b) => b.w - a.w || (b.pf - b.pa) - (a.pf - a.pa) || pctOf(b) - pctOf(a) || a.g - b.g;
 
+// One row's numbers, as the board shows them. No name and no address in here.
+const numbers = (r) => ({ g: r.g, w: r.w, l: r.l, t: r.t, pf: r.pf, td: r.td || 0, diff: r.pf - r.pa, pct: pctOf(r) });
+// Who counts: coaches and everyone invited who is not a guest.
+const counted = (players, admins, members) => Object.entries(players).filter(([e]) => admins.includes(e) || (members.approved[e] && typeOf(members.approved[e]) !== "guest"));
+
+// The board for the home page, for people who are not signed in as team members: the same rows and the same
+// order, but numbers only. No names, nothing that says who a row is. Names are for signed-in team families.
+const PUBLIC_TOP = 10;
+export async function publicBoard(env) {
+  const [admins, members, players] = await Promise.all([adminList(env), readMembers(env), read(env)]);
+  const rows = counted(players, admins, members).sort((a, b) => rank(a[1], b[1])).slice(0, PUBLIC_TOP);
+  return Response.json({ board: rows.map(([, r]) => numbers(r)), names: false }, { headers: { "cache-control": "private, max-age=60" } });
+}
+
 // infoOf(id) reads a player page's stored info (for its editors).
 async function view(env, email, infoOf, players) {
   const [roster, admins, members] = await Promise.all([readRoster(env), adminList(env), readMembers(env)]);
-  const rows = Object.entries(players).filter(([e]) => admins.includes(e) || (members.approved[e] && typeOf(members.approved[e]) !== "guest"));
+  const rows = counted(players, admins, members);
   rows.sort((a, b) => rank(a[1], b[1]));
   const top = rows.slice(0, TOP);
   // Who is this? A player by her roster address, a coach, or a family by the player page they may edit.
@@ -64,7 +78,7 @@ async function view(env, email, infoOf, players) {
     return kids.length ? `${kids.slice(0, 2).join(" and ")}'s family` : "Rams family";
   };
   const board = [];
-  for (const [e, r] of top) board.push({ name: await nameOf(e), g: r.g, w: r.w, l: r.l, t: r.t, diff: r.pf - r.pa, pct: pctOf(r), you: e === email });
+  for (const [e, r] of top) board.push({ name: await nameOf(e), ...numbers(r), you: e === email });
   const mine = players[email];
   return { board, me: mine ? { ...mine, pct: pctOf(mine), place: rows.findIndex(([e]) => e === email) + 1 } : null };
 }

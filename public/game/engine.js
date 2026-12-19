@@ -7,7 +7,9 @@
 // 30 by 70 yards with two 10-yard end zones, start on your own 5, four downs to cross midfield,
 // then three plays to score, rushers start 7 yards back, 7 seconds to throw.
 //
-// Every player on a team moves at the same speed. Nobody on the roster is rated.
+// Players have abilities (speed, arm, hands, defense), but nobody on the roster is rated: the abilities
+// are dealt at random for each game (dealAbilities), they always add up to the same total, and they are
+// never stored. The Visitors are all average.
 
 export const FIELD = { W: 30, L: 70, OWN_GOAL: 10, MID: 35, GOAL: 60, START: 15 };
 export const RULES = { RUSH: 7, CLOCK: 7, NO_RUN: 5, DRIVES: 3 };
@@ -168,22 +170,59 @@ export function madeUpRoster(n = 8, rand = Math.random) {
   return Array.from({ length: n }, (_, i) => ({ id: "demo-" + (i + 1), first: first[i], last: last[i], n: nums[i], you: false }));
 }
 
+// ---- Abilities ----
+// Each of your players has four abilities from 1 to 5 that always add up to 12, so nobody is better overall:
+// someone fast throws or defends a little worse. They are dealt by chance for every game, never kept, and
+// never taken from anything about a real player.
+export const ABILITIES = {
+  speed: { name: "Speed", short: "SPD", what: "Runs her routes, runs with the ball and chases faster." },
+  arm: { name: "Arm", short: "ARM", what: "At quarterback: throws faster and further, and stays accurate under pressure." },
+  hands: { name: "Hands", short: "HND", what: "Catches the ball in tight coverage." },
+  def: { name: "Defense", short: "DEF", what: "On defense: reacts quicker, reaches further for the flag and gets a hand on more passes." },
+};
+export const ABILITY_IDS = Object.keys(ABILITIES);
+const AVG = Object.freeze({ speed: 3, arm: 3, hands: 3, def: 3 });
+const cleanA = (a) => (a && ABILITY_IDS.every((k) => Number.isInteger(a[k]) && a[k] >= 1 && a[k] <= 5) ? { speed: a.speed, arm: a.arm, hands: a.hands, def: a.def } : { ...AVG });
+// n sets of abilities, by chance: start everyone level, then move points from one ability to another.
+export function dealAbilities(n, rand = Math.random) {
+  return Array.from({ length: n }, () => {
+    const a = { ...AVG };
+    for (let k = 0; k < 4; k++) {
+      const up = ABILITY_IDS[Math.floor(rand() * 4)], down = ABILITY_IDS[Math.floor(rand() * 4)];
+      if (up !== down && a[up] < 5 && a[down] > 1) { a[up]++; a[down]--; }
+    }
+    return a;
+  });
+}
+// A word for what she is best at this game.
+export function abilityLabel(a) {
+  const top = Math.max(...ABILITY_IDS.map((k) => a[k])), best = ABILITY_IDS.filter((k) => a[k] === top);
+  if (top <= 3 || best.length > 2) return "All-rounder";
+  if (best.length === 2) return { "speed+arm": "Scrambler", "speed+hands": "Deep threat", "speed+def": "Flag chaser", "arm+hands": "Playmaker", "arm+def": "Field general", "hands+def": "Ball hawk" }[best.join("+")];
+  return { speed: "Speedster", arm: "Rocket arm", hands: "Sure hands", def: "Flag hawk" }[best[0]];
+}
+// How much an ability changes things: 3 is average and changes nothing.
+const by = (p, k, per) => 1 + (((p && p.ab) || AVG)[k] - 3) * per;
+const spd = (p) => by(p, "speed", 0.05);
+
 // ---- A game ----
 const ORD = ["1st", "2nd", "3rd", "4th"];
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const pick = (R, list) => list[Math.floor(R() * list.length)];
 
-// roster: [{ id, first, last, n }] from the team's roster (never stored here). qbId: who you play as.
+// roster: [{ id, first, last, n, a }] from the team's roster (never stored here); a: her abilities for this
+// game (see dealAbilities), average if left out. qbId: who you play as. five: the ids of the five you picked,
+// in the order quarterback, center, left, slot, right; left out, five are picked by chance for each drive.
 // auto: Auto QB. Your quarterback slides away from the rusher and throws to an open receiver by herself,
 // so the person playing can think about the routes. A throw of your own still works at any time.
-export function createGame({ seed = 1, roster = [], qbId = "", auto = true } = {}) {
+export function createGame({ seed = 1, roster = [], qbId = "", auto = true, five = null } = {}) {
   const g = {
     rand: rng(seed), order: [], idx: 0,
     score: { us: 0, them: 0 },
     stats: { att: 0, comp: 0, yds: 0, td: 0, int: 0, sacked: 0, pulls: 0, sacks: 0, picks: 0, breakups: 0, plays: 0 },
-    roster: roster.filter((p) => p && p.first).map((p) => ({ id: p.id, first: String(p.first), last: String(p.last || ""), n: p.n ?? null })),
-    qbId, lineup: [], auto: !!auto,
+    roster: roster.filter((p) => p && p.first).map((p) => ({ id: p.id, first: String(p.first), last: String(p.last || ""), n: p.n ?? null, a: cleanA(p.a) })),
+    qbId, lineup: [], manual: false, auto: !!auto,
     routes: { C: "drag", X: "slant", Y: "out", Z: "go" },
     role: "safety", // on defense: "safety" or "rush"
     mode: "call", poss: "us", drive: null, play: null, result: null, acc: 0,
@@ -192,21 +231,72 @@ export function createGame({ seed = 1, roster = [], qbId = "", auto = true } = {
     events: [], // special moves as they happen: { id, by: "us" | "them" }; the page shows and clears them
   };
   for (let i = 0; i < RULES.DRIVES; i++) g.order.push("us", "them");
+  if (Array.isArray(five)) {
+    const picked = [...new Set(five)].map((id) => g.roster.find((p) => p.id === id)).filter(Boolean).slice(0, 5);
+    if (picked.length) { g.lineup = fill(picked); g.manual = true; }
+  }
   startDrive(g);
   return g;
 }
 
+const tagOf = (p) => (p.n != null ? String(p.n) : (p.first[0] + (p.last[0] || "")).toUpperCase());
+// Make it five (a short roster is filled up with spare Rams) and give each her tag.
+function fill(list) {
+  const five = list.slice(0, 5);
+  while (five.length < 5) five.push({ id: "", first: five.length ? `Ram ${five.length + 1}` : "You", last: "", n: null, a: { ...AVG } });
+  return five.map((p) => ({ ...p, tag: tagOf(p) }));
+}
 // Five from the roster for this drive: you first, the rest in a new order each drive, so everyone gets in.
+// Once you have picked your own five or made a substitution, the five stay as you left them.
 function pickLineup(g) {
+  if (g.manual && g.lineup.length === 5) return;
   const R = g.rand, you = g.roster.find((p) => p.id === g.qbId) || g.roster[0];
   const rest = g.roster.filter((p) => p !== you).map((p) => [R(), p]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
-  const five = [you, ...rest].filter(Boolean).slice(0, 5);
-  while (five.length < 5) five.push({ id: "", first: five.length ? `Ram ${five.length + 1}` : "You", last: "", n: null });
-  g.lineup = five.map((p) => ({ ...p, tag: p.n != null ? String(p.n) : (p.first[0] + (p.last[0] || "")).toUpperCase() }));
+  g.lineup = fill([you, ...rest].filter(Boolean));
+}
+// Who is not on the field.
+export const bench = (g) => g.roster.filter((p) => !g.lineup.some((q) => q.id === p.id));
+// Substitution, between plays. slot: 0 quarterback (and your own defender), 1 center, 2 left, 3 slot, 4 right.
+// id: someone on the bench comes in for her, or someone already on the field swaps places with her.
+export function substitute(g, slot, id) {
+  if (g.mode !== "call" || !(slot >= 0 && slot < 5) || !id) return false;
+  const at = g.lineup.findIndex((p) => p.id === id);
+  if (at === slot) return false;
+  if (at >= 0) [g.lineup[slot], g.lineup[at]] = [g.lineup[at], g.lineup[slot]];
+  else {
+    const p = g.roster.find((q) => q.id === id);
+    if (!p) return false;
+    g.lineup[slot] = { ...p, tag: tagOf(p) };
+  }
+  g.manual = true;
+  suitUp(g);
+  return true;
+}
+// Two players already on the field change places (slots as in substitute).
+export function swapSpots(g, a, b) {
+  if (g.mode !== "call" || a === b || !(a >= 0 && a < 5 && b >= 0 && b < 5)) return false;
+  [g.lineup[a], g.lineup[b]] = [g.lineup[b], g.lineup[a]];
+  g.manual = true;
+  suitUp(g);
+  return true;
+}
+// Give everyone lined up for this play the abilities of the player in her spot. The Visitors are average.
+function suitUp(g) {
+  const P = g.play, us = g.poss === "us";
+  for (const o of P.off) o.ab = us ? g.lineup[o.i].a : AVG;
+  layoutDefense(g);
 }
 
 function startDrive(g) {
   g.poss = g.order[g.idx];
+  g.drive = newDrive();
+  pickLineup(g);
+  setupPlay(g);
+}
+
+// Practice ("Show me how"): a fresh drive for one side, outside the order of a real game.
+export function practiceDrive(g, poss) {
+  g.poss = poss === "them" ? "them" : "us";
   g.drive = newDrive();
   pickLineup(g);
   setupPlay(g);
@@ -245,7 +335,7 @@ function setupPlay(g) {
     // Special moves in effect: each is the time it ends. freezeFrom: when the freeze starts. read: the receiver shown.
     fx: { pump: 0, turbo: 0, dash: 0, dasher: null, freezeFrom: 0, freeze: 0, read: -1, jump: false },
     plan: {} }; // the other team's special moves for this play
-  layoutDefense(g);
+  suitUp(g);
   g.mode = "call";
   g.result = null;
   g.input.move = g.input.steer = g.input.qb = null;
@@ -257,14 +347,14 @@ function layoutDefense(g) {
   const def = [];
   call.looks.forEach((look, k) => {
     const o = P.off[k + 2];
-    def.push(mk("CB", clamp(o.x + o.side * look.shade * 1.6, 0.8, 29.2), y0 + (look.press ? 1.5 : 7), { cover: k + 2, look, turned: look.press, name: us ? "" : nameOf(g, k + 2) }));
+    def.push(mk("CB", clamp(o.x + o.side * look.shade * 1.6, 0.8, 29.2), y0 + (look.press ? 1.5 : 7), { cover: k + 2, look, turned: look.press, li: k + 2, name: us ? "" : nameOf(g, k + 2) }));
   });
   const human = us ? "" : g.role === "rush" ? "R" : "S";
   // The safety is deep in the middle, or up on the center.
-  def.push(mk("S", 15, y0 + (call.deep ? 14 : 3.5), { deep: call.deep, cover: 1, look: { press: true, shade: 0 }, turned: true, human: human === "S", name: us ? "" : nameOf(g, human === "S" ? 0 : 1) }));
+  def.push(mk("S", 15, y0 + (call.deep ? 14 : 3.5), { deep: call.deep, cover: 1, look: { press: true, shade: 0 }, turned: true, human: human === "S", li: human === "S" ? 0 : 1, name: us ? "" : nameOf(g, human === "S" ? 0 : 1) }));
   // The rusher starts 7 yards from the line of scrimmage. If she doesn't rush, she guards the short middle.
-  def.push(mk("R", call.rushX, y0 + RULES.RUSH, { rush: call.rush, human: human === "R", name: us ? "" : nameOf(g, human === "R" ? 0 : 1) }));
-  for (const d of def) { d.x0 = d.x; d.y0 = d.y; }
+  def.push(mk("R", call.rushX, y0 + RULES.RUSH, { rush: call.rush, human: human === "R", li: human === "R" ? 0 : 1, name: us ? "" : nameOf(g, human === "R" ? 0 : 1) }));
+  for (const d of def) { d.x0 = d.x; d.y0 = d.y; d.ab = us ? AVG : g.lineup[d.li].a; }
   P.def = def;
 }
 // Set the defense's call by hand: { deep, rush, rushX, looks: [{ press, shade } x3] }. The tests use this.
@@ -307,7 +397,7 @@ export function snap(g) {
   g.mode = "live";
   g.acc = 0;
 }
-const readTime = (o) => Math.max(0.9, cutAt(o.route) / V.recv + 0.3);
+const readTime = (o) => Math.max(0.9, cutAt(o.route) / (V.recv * spd(o)) + 0.3);
 
 // Throw to receiver i (1 = C, 2 = X, 3 = Y, 4 = Z). The ball leads her to where she will be.
 export function throwTo(g, i, hurried = false) {
@@ -317,10 +407,10 @@ export function throwTo(g, i, hurried = false) {
   // Fire Pass: armed by you before the throw, or chosen by their quarterback.
   const fire = g.specials[team].fire > 0 && (us ? P.armed.fire : !!P.plan.fire);
   if (fire) { spend(g, team, "fire"); P.armed.fire = false; }
-  const speed = V.ball * (fire ? 1.5 : 1), frozen = Math.max(0, P.fx.freeze - Math.max(P.t, P.fx.freezeFrom));
+  const speed = V.ball * (fire ? 1.5 : 1) * by(qb, "arm", 0.08), frozen = Math.max(0, P.fx.freeze - Math.max(P.t, P.fx.freezeFrom));
   let T = 0.5, to;
   for (let n = 0; n < 5; n++) {
-    to = posOnPath(o.path, V.recv * (P.rt + Math.max(0, T - frozen)));
+    to = posOnPath(o.path, V.recv * spd(o) * (P.rt + Math.max(0, T - frozen)));
     T = Math.max(0.3, Math.hypot(to[0] - qb.x, to[1] - qb.y) / speed);
   }
   P.ball = { fx: qb.x, fy: qb.y, x: qb.x, y: qb.y, to: { x: to[0], y: to[1] }, T, t: 0, len: Math.hypot(to[0] - qb.x, to[1] - qb.y), hurried, fire };
@@ -390,19 +480,20 @@ function moveToward(d, tx, ty, max, accel = ACCEL) {
 function seen(P, o, react, shade = 0) {
   // A cut toward the side she is standing on is easy for her; a cut away from it takes her longer to follow.
   const r = ROUTES[o.route], cut = r.dir ? Math.sign(r.dir[0]) : 0;
-  if (cut && shade && P.rt > r.stem / V.recv) react *= cut === shade ? 0.3 : 1.3;
-  const t = Math.max(0, P.rt - react), a = posOnPath(o.path, V.recv * t), b = posOnPath(o.path, V.recv * Math.max(0, t - 0.1));
+  const v = V.recv * spd(o);
+  if (cut && shade && P.rt > r.stem / v) react *= cut === shade ? 0.3 : 1.3;
+  const t = Math.max(0, P.rt - react), a = posOnPath(o.path, v * t), b = posOnPath(o.path, v * Math.max(0, t - 0.1));
   const k = Math.min(react, P.rt) / 0.1;
   return { x: a[0] + (a[0] - b[0]) * k, y: a[1] + (a[1] - b[1]) * k, rx: a[0], ry: a[1], still: Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.2 && t > 0.3 };
 }
 
 // How close she has to get to pull a flag. Flag Dash reaches further.
-const reach = (P, d) => (P.fx.dasher === d && P.t < P.fx.dash ? PULL * BOOST.dashReach : PULL);
+const reach = (P, d) => PULL * by(d, "def", 0.1) * (P.fx.dasher === d && P.t < P.fx.dash ? BOOST.dashReach : 1);
 // Knocked down by Turbo or a Fire Pass: she can't move or pull a flag for a moment.
 const down = (P, d) => P.t < (d.stun || 0);
 
 function coverTarget(g, d, T) {
-  const P = g.play, o = P.off[d.cover], s = seen(P, o, T.react, d.look.shade), sx = o.side * d.look.shade;
+  const P = g.play, o = P.off[d.cover], s = seen(P, o, T.react * by(d, "def", -0.12), d.look.shade), sx = o.side * d.look.shade;
   if (!d.turned) {
     // Backed off: give ground and keep her in front, until she cuts, stops or gets close.
     if (Math.abs(s.rx - o.x0) > 0.7 || s.still || d.y - s.ry < 2.6) d.turned = true;
@@ -425,7 +516,7 @@ function step(g) {
 
   if (P.phase !== "run") {
     for (const o of P.off.slice(1)) {
-      const [x, y] = posOnPath(o.path, V.recv * P.rt);
+      const [x, y] = posOnPath(o.path, V.recv * spd(o) * P.rt);
       o.vx = (x - o.x) / STEP; o.vy = (y - o.y) / STEP; o.x = x; o.y = y;
     }
   } else runCarrier(g);
@@ -464,6 +555,7 @@ function step(g) {
     }
     // Pump Fake: the coverage bites and stands still. Your own defender never has to.
     if (P.t < fx.pump && !d.human && !c) { d.vx = d.vy = 0; continue; }
+    max *= spd(d);
     if (fx.jump && ballTo) max *= BOOST.jump;
     const dashing = fx.dasher === d && P.t < fx.dash;
     moveToward(d, tx, clamp(ty, 0.5, FIELD.L - 0.5), dashing ? max * BOOST.dash : max, dashing ? 200 : ACCEL);
@@ -489,7 +581,7 @@ function step(g) {
 function slide(qb, rusher, gap) {
   if (gap < 6) {
     const dir = qb.x === rusher.x ? (qb.x < 15 ? 1 : -1) : Math.sign(qb.x - rusher.x);
-    const nx = clamp(qb.x + dir * V.qb * STEP, 7, 23);
+    const nx = clamp(qb.x + dir * V.qb * spd(qb) * STEP, 7, 23);
     qb.vx = (nx - qb.x) / STEP; qb.x = nx;
   } else qb.vx = 0;
   qb.vy = 0;
@@ -501,7 +593,7 @@ const openBy = (P, i) => Math.min(...P.def.map((d) => dist(d, P.off[i])));
 // has space, the deeper one if two are open. If the routes you picked are covered, she has nothing good.
 function yourQuarterback(g, rusher, gap) {
   const P = g.play, qb = P.off[0], to = g.input.qb;
-  if (to) moveToward(qb, clamp(to.x, 1.5, FIELD.W - 1.5), clamp(to.y, Math.max(0.5, P.los - 9), P.los - 1), V.scramble);
+  if (to) moveToward(qb, clamp(to.x, 1.5, FIELD.W - 1.5), clamp(to.y, Math.max(0.5, P.los - 9), P.los - 1), V.scramble * spd(qb));
   else if (g.auto) slide(qb, rusher, gap);
   else qb.vx = qb.vy = 0;
   if (!g.auto || P.t < 0.6) return;
@@ -535,10 +627,12 @@ function resolveCatch(g) {
   const sep = dist(near, b.to);
   P.sep = sep; P.near = near;
   // A defender you steer yourself reaches a little further; a rushed throw is a little off.
-  const d = sep - (near.human ? 0.6 : 0) - (b.hurried ? 0.9 : 0), r = R();
+  // Good hands hold on in a crowd; a good defender gets closer to the ball; a strong arm is less bothered by the rush.
+  const qb = P.off[0], arm = (qb.ab || AVG).arm - 3;
+  const d = sep - (near.human ? 0.6 : 0) - (b.hurried ? Math.max(0.3, 0.9 - arm * 0.25) : 0) + ((o.ab || AVG).hands - 3) * 0.3 - ((near.ab || AVG).def - 3) * 0.25, r = R();
   let out = "catch";
   if (b.fire) out = "catch";
-  else if (b.len > MAX_THROW) out = "long";
+  else if (b.len > MAX_THROW + arm * 4) out = "long";
   else if (d < 0.9) out = r < 0.34 ? "int" : r < 0.86 ? "breakup" : "catch";
   else if (d < 1.7) out = r < 0.07 ? "int" : r < 0.52 ? "breakup" : "catch";
   else if (d < 2.4) out = r < 0.14 ? "breakup" : "catch";
@@ -565,7 +659,7 @@ function runCarrier(g) {
     if (ahead && !us) dx = (c.x >= ahead.x ? 1 : -1) * 0.9;
     if (c.x < 3) dx = 0.6; if (c.x > 27) dx = -0.6;
   }
-  const len = Math.hypot(dx, dy), sp = V.carry * Math.min(1, 0.3 + P.tRun / 0.45) * (P.tRun < P.fx.turbo ? BOOST.turbo : 1);
+  const len = Math.hypot(dx, dy), sp = V.carry * spd(c) * Math.min(1, 0.3 + P.tRun / 0.45) * (P.tRun < P.fx.turbo ? BOOST.turbo : 1);
   // Their Flag Dash: the closest chaser goes for it once she is near.
   if (us && P.plan.dash && g.specials.them.dash > 0) {
     const near = P.def.reduce((a, z) => (dist(z, c) < dist(a, c) ? z : a));

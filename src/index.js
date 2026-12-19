@@ -24,7 +24,7 @@ import { getSession, handleAuth, cognitoConfig } from "./auth.js";
 import { roleOf, readMembers, updateMembers, setPeople, membersView, cleanEmail, adminList, syncPlayerEmails, typeOf, listGuests, addGuest, removeGuest, MAX_GUESTS } from "./members.js";
 import { handleChat, handleKb } from "./chat.js";
 import { readRoster, saveRoster, dropRosterEmails } from "./team.js";
-import { handleGame } from "./game.js";
+import { handleGame, publicBoard } from "./game.js";
 
 const MAX_IMAGE = 10 * 1024 * 1024;
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -99,6 +99,11 @@ async function handle(request, env, url, user) {
       return Response.json({ loginReady: !!cognitoConfig(env), signedIn: !!email, email, member: role.member, admin: isAdmin, type: role.type, chat: !!env.AI }, noStore);
     }
     if (path === "/api/chat" && method === "POST") return handleChat(request, env, { email, member: role.member && !guest });
+    // The game's leaderboard for the home page, numbers only: no names for anyone who is not a signed-in member.
+    if (path === "/api/board" && method === "GET") {
+      if (!env.PHOTOS) return new Response("Storage isn't set up yet", { status: 503 });
+      return publicBoard(env);
+    }
 
     // ---- Everything below is for approved members ----
     if (!email) return new Response("Please sign in", { status: 401, ...noStore });
