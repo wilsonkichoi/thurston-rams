@@ -46,7 +46,7 @@ flowchart LR
 | Invite list | Which email addresses are team families. Managed by the coach on the site. | `src/members.js`, stored in R2 |
 | Private storage | Photos, player bios, invite list, team notes. No public address. | R2 bucket `rams-photos` |
 | Team helper | Chatbot that answers from the schedule, a rules digest and team notes | `src/chat.js`, `src/rules.js`, Workers AI |
-| Roster | Names and grades. Edited by the coach on the site. Only sent to signed-in, invited members. | R2 `team/roster.json` |
+| Roster | Names and grades, plus an optional email address per player for her own sign-in (sent to coaches only). Edited by the coach on the site. Only sent to signed-in, invited members. | R2 `team/roster.json` |
 | Deploy | Every push to `main` publishes the site | `.github/workflows/deploy.yml` |
 
 ## Signing in

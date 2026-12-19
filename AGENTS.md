@@ -59,7 +59,7 @@ Live at `https://thurston-rams.42init.workers.dev`.
 - `/api/kb`: members; read and change team notes.
 - `/api/players`, `/api/photos`, `/photos/*`: members.
 - `/api/members`: admin; read the invite list and coach list (`GET`), or save the whole list at once (`PUT` with `people: [{ email, coach, players }]`, where `players` are the player pages that person may edit).
-- `PUT /api/roster`: admin; replace the roster. Removing a player deletes that player's bio and photo.
+- `PUT /api/roster`: admin; replace the roster. Removing a player deletes that player's bio and photo. A player's email, if given, is put on the invite list and made an editor of that player's own page.
 
 ## Where the data lives
 
@@ -70,7 +70,7 @@ Everything that changes at runtime is in the R2 bucket `rams-photos`, not in git
 | `access/members.json` | The invite list |
 | `access/admins.json` | The coach list |
 | `access/holds/<email>` | Sign-in holds (see "How sign-in works", step 6) |
-| `team/roster.json` | The roster: id, first name, last name, grade |
+| `team/roster.json` | The roster: id, first name, last name, grade (6th, 7th or 8th), and optionally the player's own email address |
 | `kb/notes.json` | Team notes the chatbot answers from |
 | `kb/log.json` | Log of who changed which note |
 | `players/<id>.json`, `players/<id>.<ext>` | Player bio, nickname, jersey number, editors, one photo |
@@ -79,6 +79,8 @@ Everything that changes at runtime is in the R2 bucket `rams-photos`, not in git
 Coaches are the addresses in `access/admins.json`. They are always treated as invited, and a coach cannot remove themselves, so the list never empties through the site. `ADMIN_EMAILS` is an optional Worker secret (comma separated addresses, set in the Cloudflare dashboard, never in `wrangler.jsonc`) whose addresses also count as coaches. It is the way back in if the stored list is ever lost. Cognito holds only the accounts (email addresses), nothing else.
 
 A player's id is set when the player is added and never changes, so renaming a player keeps their page, bio and photo.
+
+A player's email address on the roster is optional and is for her own sign-in. It is sent to coaches only (`/api/players` strips it for everyone else). Saving the roster invites a new address (marked `player` in `access/members.json`) and links it to her page. Taking it off the roster, or removing the player, takes it off the invite list again, unless the coach had invited that address by hand. Removing the address from the invite list clears it on the roster, so a later roster save cannot let it back in. Keep both directions when changing either list.
 
 ## How sign-in works
 

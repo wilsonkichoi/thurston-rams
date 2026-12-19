@@ -100,7 +100,7 @@ const showPlayer=p=>{
         <label>Goes by <small>(nickname, optional)</small><input id="f-nick" maxlength="40" value="${esc(p.nick||'')}"></label>
         <label>Bio <small>(a few sentences, up to 1,200 characters)</small><textarea id="f-bio" maxlength="1200">${esc(p.bio||'')}</textarea></label>
         ${ME.admin?`<label>Jersey number <small>(coach only)</small><input id="f-n" inputmode="numeric" maxlength="2" value="${p.n??''}"></label>
-        <fieldset class="who"><legend>Who can edit this page <small>(coach only; coaches can always edit)</small></legend><div class="checks" id="f-editors">${editorChoices(p).map(e=>`<label class="check"><input type="checkbox" value="${esc(e)}"${p.editors.includes(e)?' checked':''}>${esc(e)}</label>`).join('')||'<span class="lead">Nobody else is on the invite list yet. Add parents under Coach first.</span>'}</div></fieldset>`:''}
+        <fieldset class="who"><legend>Who can edit this page <small>(coach only; coaches can always edit)</small></legend><div class="checks" id="f-editors">${editorChoices(p).map(e=>`<label class="check"><input type="checkbox" value="${esc(e)}"${p.editors.includes(e)?' checked':''}>${esc(e)}</label>`).join('')||'<span class="lead">Nobody else is on the invite list yet. Add people under Coach first.</span>'}</div></fieldset>`:''}
         <div class="tools"><button type="submit" class="btn solid">Save</button><button type="button" class="btn" id="bio-cancel">Cancel</button><span class="status" id="bio-status" role="status"></span></div>
         </form>
       </div></div>`:''}</div></section>
@@ -291,18 +291,31 @@ $('invite-form').onsubmit=async e=>{e.preventDefault();
   if(bad){say('invite-status',`"${bad.email}" doesn't look like an email address.`);return}
   try{say('invite-status','Saving…');
     const d=await api('/api/members',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({people})});
-    await loadPlayers();drawInvites(d);say('invite-status',`Saved. ${d.invited.length} on the list. New people can sign in now.`)}
+    const had=PLAYERS.map(p=>p.email||'').join();
+    await loadPlayers();drawInvites(d);
+    // A player's email that came off the list is cleared on the roster too.
+    if(PLAYERS.map(p=>p.email||'').join()!==had)drawRoster();
+    say('invite-status',`Saved. ${d.invited.length} on the list. New people can sign in now.`)}
   catch(err){say('invite-status',err.message)}};
 
 // ---- Roster (coach only) ----
-const rosterRow=(p={})=>`<div class="row" data-id="${esc(p.id||'')}"><input aria-label="First name" placeholder="First name" maxlength="40" value="${esc(p.first||'')}"><input aria-label="Last name" placeholder="Last name" maxlength="40" value="${esc(p.last||'')}"><input aria-label="Grade" placeholder="Grade" maxlength="20" value="${esc(p.grade||'')}"><button type="button" data-drop>Remove</button></div>`;
+// One row per player: names, grade (the team is 6th to 8th grade) and, if she has one, her own email address.
+const GRADES=['6th grade','7th grade','8th grade'];
+const gradeDigit=v=>(/[678]/.exec(v||'')||[])[0];
+const rosterRow=(p={})=>`<div class="row" data-id="${esc(p.id||'')}"><input data-f="first" aria-label="First name" placeholder="First name" maxlength="40" value="${esc(p.first||'')}"><input data-f="last" aria-label="Last name" placeholder="Last name" maxlength="40" value="${esc(p.last||'')}"><select data-f="grade" aria-label="Grade"><option value="">Grade</option>${GRADES.map(g=>`<option${g[0]===gradeDigit(p.grade)?' selected':''}>${g}</option>`).join('')}</select><input data-f="email" type="email" aria-label="Player's email address (optional)" placeholder="Player's email (optional)" maxlength="254" autocomplete="off" spellcheck="false" value="${esc(p.email||'')}"><button type="button" data-drop>Remove</button></div>`;
 const drawRoster=()=>{$('roster-rows').innerHTML=PLAYERS.map(rosterRow).join('')};
 $('roster-add').onclick=()=>{$('roster-rows').insertAdjacentHTML('beforeend',rosterRow());$('roster-rows').lastElementChild.querySelector('input').focus()};
 $('roster-rows').addEventListener('click',e=>{const b=e.target.closest('[data-drop]');if(!b)return;b.closest('.row').remove();say('roster-status','Press Save roster to keep this change.')});
 $('roster-form').onsubmit=async e=>{e.preventDefault();
-  const players=[...$('roster-rows').children].map(r=>{const [first,last,grade]=[...r.querySelectorAll('input')].map(i=>i.value.trim());return {id:r.dataset.id,first,last,grade}}).filter(p=>p.first||p.last);
-  try{say('roster-status','Saving…');await api('/api/roster',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({players})});
-    await loadPlayers();drawSquad();drawRoster();drawInvites(MEMBERS);say('roster-status',`Saved. ${PLAYERS.length} players.`)}
+  const val=(r,f)=>r.querySelector(`[data-f=${f}]`).value.trim();
+  const players=[...$('roster-rows').children].map(r=>({id:r.dataset.id,first:val(r,'first'),last:val(r,'last'),grade:val(r,'grade'),email:val(r,'email').toLowerCase()})).filter(p=>p.first||p.last);
+  const bad=players.find(p=>p.email&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email));
+  if(bad){say('roster-status',`"${bad.email}" doesn't look like an email address.`);return}
+  try{say('roster-status','Saving…');
+    const d=await api('/api/roster',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({players})});
+    await loadPlayers();drawSquad();drawRoster();await loadInvites();
+    const n=(d.invited||[]).length,gone=(d.uninvited||[]).length;
+    say('roster-status',`Saved. ${PLAYERS.length} players.${n?` ${n} player email${n===1?'':'s'} added to the invite list.`:''}${gone?` ${gone} taken off the invite list.`:''}`)}
   catch(err){say('roster-status',err.message)}};
 
 // ---- Team helper (chat) ----

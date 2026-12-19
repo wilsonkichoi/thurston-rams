@@ -434,6 +434,99 @@ test("coach edits the roster; ids survive a rename; removing a player removes th
   assert.equal((await put(coach, "nope")).status, 400);
 });
 
+test("grade is one of 6th, 7th or 8th; anything else is stored as no grade", async () => {
+  const env = makeEnv();
+  const coach = browser(worker, env);
+  await coach.signIn(cognito, "coach@example.com");
+  const r = await coach.call("/api/roster", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ players: [
+    { first: "Ann", last: "One", grade: "6th grade" },
+    { first: "Bea", last: "Two", grade: "8th" },
+    { first: "Cat", last: "Three", grade: "<b>12th</b> grade, varsity" },
+    { first: "Dee", last: "Four" },
+  ] }) });
+  assert.deepEqual((await r.json()).roster.map((p) => p.grade), ["6th grade", "8th grade", "", ""]);
+  const page = await (await coach.call("/app.js")).text();
+  assert.match(page, /<select data-f="grade"/, "the Roster editor offers grade as a drop-down");
+});
+
+test("a player's email lets her sign in and edit her own page; only coaches see it", async () => {
+  const env = makeEnv();
+  const coach = browser(worker, env), parent = browser(worker, env), player = browser(worker, env);
+  await coach.signIn(cognito, "coach@example.com");
+  await coach.json("/api/members", { invite: ["parent@example.com"] });
+  await parent.signIn(cognito, "parent@example.com");
+  const put = (players) => coach.call("/api/roster", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ players }) });
+  const sam = { id: "sam-sample", first: "Sam", last: "Zzsample", grade: "7th grade" }, pat = { id: "pat-test", first: "Pat", last: "Zztest", grade: "8th grade" };
+  const invited = async () => (await (await coach.call("/api/members")).json()).invited.map((x) => x.email);
+  const editors = (id) => JSON.parse(env.PHOTOS.dump(`players/${id}.json`) || "{}").editors || [];
+
+  assert.equal((await put([{ ...sam, email: "not an email" }, pat])).status, 400);
+  assert.equal(JSON.parse(env.PHOTOS.dump("team/roster.json")).players[0].email, undefined, "a bad address saves nothing");
+
+  // Adding the address invites her and links her to her own page, and nobody else's.
+  let d = await (await put([{ ...sam, email: " Sam.Player@Example.com " }, { ...pat, email: "parent@example.com" }])).json();
+  assert.deepEqual(d.invited, ["sam.player@example.com"], "the parent was on the list already");
+  assert.deepEqual(await invited(), ["parent@example.com", "sam.player@example.com"]);
+  await player.signIn(cognito, "sam.player@example.com");
+  let seen = await (await player.call("/api/players")).json();
+  assert.equal(seen.players["sam-sample"].canEdit, true);
+  assert.ok(!seen.players["pat-test"].canEdit);
+  assert.equal((await player.call("/api/players/sam-sample", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ bio: "Hi, I'm Sam." }) })).status, 200);
+  assert.equal((await player.call("/api/players/pat-test", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ bio: "x" }) })).status, 403);
+  assert.equal((await player.call("/api/roster", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ players: [] }) })).status, 403);
+
+  // Addresses go to coaches only.
+  assert.ok(!(await (await parent.call("/api/players")).text()).includes("sam.player@"), "other members never get a player's address");
+  assert.ok((await (await player.call("/api/players")).json()).roster.every((p) => !("email" in p)), "the roster a player gets carries no addresses");
+  assert.equal((await (await coach.call("/api/players")).json()).roster[0].email, "sam.player@example.com");
+
+  // Saving again with nothing changed invites nobody.
+  d = await (await put([{ ...sam, email: "sam.player@example.com" }, { ...pat, email: "parent@example.com" }])).json();
+  assert.deepEqual([d.invited, d.uninvited], [[], []]);
+
+  // Changing her address moves the invitation and the link; the old address is out at once.
+  d = await (await put([{ ...sam, email: "sam.new@example.com" }, { ...pat, email: "parent@example.com" }])).json();
+  assert.deepEqual([d.invited, d.uninvited], [["sam.new@example.com"], ["sam.player@example.com"]]);
+  assert.equal((await player.call("/api/players")).status, 403, "the old address is locked out");
+  assert.deepEqual(editors("sam-sample"), ["sam.new@example.com"]);
+  assert.equal((await (await player.call("/api/players")).text()).includes("Zzsample"), false);
+
+  // An address the coach invited by hand stays invited when it comes off the roster.
+  d = await (await put([{ ...sam, email: "sam.new@example.com" }, pat])).json();
+  assert.deepEqual(d.uninvited, []);
+  assert.equal((await parent.call("/api/players")).status, 200);
+
+  // Removing the player removes her invitation.
+  d = await (await put([pat])).json();
+  assert.deepEqual(d.uninvited, ["sam.new@example.com"]);
+  assert.deepEqual(await invited(), ["parent@example.com"]);
+});
+
+test("taking a player's address off the invite list clears it on the roster, so it can't come back by itself", async () => {
+  const env = makeEnv();
+  const coach = browser(worker, env), player = browser(worker, env);
+  await coach.signIn(cognito, "coach@example.com");
+  const put = (players) => coach.call("/api/roster", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ players }) });
+  const roster = async () => (await (await coach.call("/api/players")).json()).roster;
+  await put([{ ...SAMPLE_ROSTER[0], email: "sam.player@example.com" }, { ...SAMPLE_ROSTER[1], email: "pat.player@example.com" }]);
+  await player.signIn(cognito, "sam.player@example.com");
+
+  // Whole-list save without her row.
+  const r = await coach.call("/api/members", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ people: [{ email: "pat.player@example.com", players: ["pat-test"] }] }) });
+  assert.equal(r.status, 200);
+  assert.deepEqual((await roster()).map((p) => p.email), [undefined, "pat.player@example.com"]);
+  assert.equal((await player.call("/api/players")).status, 403);
+
+  // A later roster save, unchanged, does not invite her again.
+  const d = await (await put(await roster())).json();
+  assert.deepEqual(d.invited, []);
+  assert.equal((await player.call("/api/players")).status, 403);
+
+  // The older remove call does the same.
+  await coach.json("/api/members", { remove: ["pat.player@example.com"] });
+  assert.deepEqual((await roster()).map((p) => p.email), [undefined, undefined]);
+});
+
 test("a coach can add and remove other coaches, but not themselves", async () => {
   const env = makeEnv();
   const coach = browser(worker, env), helper = browser(worker, env);
