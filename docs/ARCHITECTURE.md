@@ -73,6 +73,31 @@ sequenceDiagram
 
 Cognito proves who owns an email address. The invite list decides who gets in. Nobody ever chooses or types a password.
 
+One case differs. Cognito insists that every account has a password, so the site gives each one a random throwaway that nobody sees. Sign-up at Cognito is open, so a stranger could start an account for an invited address and choose that password themselves. When the Worker finds an account that was started but never finished, it therefore asks for two codes and keeps the address on hold in between:
+
+```mermaid
+sequenceDiagram
+  actor P as Person
+  participant W as Worker
+  participant S as Storage (R2)
+  participant C as Cognito
+  P->>W: email address
+  W->>C: send a recovery code
+  C-->>W: refused, because this account was never confirmed
+  W->>S: put the address on hold (no session counts)
+  W->>C: send a fresh confirmation code
+  C-->>P: email with a 6-digit code
+  P->>W: the code
+  W->>C: confirm the account, then send a recovery code
+  C-->>P: email with a second 6-digit code
+  P->>W: the second code
+  W->>C: replace the password with a new throwaway, sign in
+  W->>S: open the hold from this moment on
+  W-->>P: sign-in cookies
+```
+
+Sessions that began before the hold opened are refused, so a password chosen by a stranger is worth nothing.
+
 ## Opening Squad or Photos
 
 ```mermaid
@@ -83,12 +108,12 @@ sequenceDiagram
   participant S as Storage (R2)
   P->>W: request, with the sign-in cookie
   W->>C: was this token signed by our user pool? (keys are cached)
-  W->>S: is the address still on the invite list?
+  W->>S: is the address still on the invite list, and not on hold?
   S-->>W: yes, plus bios and photos
   W-->>P: roster, bios, photos
 ```
 
-Both checks run on every request, so removing someone from the invite list locks them out straight away.
+These checks run on every request, so removing someone from the invite list locks them out straight away.
 
 ## Asking and teaching the team helper
 
