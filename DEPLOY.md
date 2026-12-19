@@ -33,6 +33,8 @@ People stay signed in for 180 days on a device.
 
 How it works underneath: the code is always 6 digits. The first time an address signs in, the site creates its Cognito account (with a random throwaway password nobody sees, because Cognito insists on one) and Cognito emails a 6-digit confirmation code. For later sign-ins the site asks Cognito for its 6-digit account-recovery code; typing it proves the person owns the address, and the site swaps in a new throwaway password and signs in with it. Cognito's own sign-in code (always 8 digits) is only a fallback if recovery codes are unavailable, for example after many requests in one hour.
 
+One case takes two codes. If someone asks for their first code and doesn't type it within 15 minutes, their account is left half made. When they come back, the site sends a fresh confirmation code and then one recovery code. The second code is there because anyone can start a sign-up for an address directly at Cognito and so choose the account's hidden password; the recovery code replaces that password, and until it has been typed the site accepts no session for that address. If a person reports "I never get a code", look for their address in the Cognito console under Users and delete it; they can then start again.
+
 Sign-in emails come from Cognito's built-in sender (`no-reply@verificationemail.com`, about 50 emails a day). If they land in spam or the limit gets tight, set the stack's `SenderEmail` parameter to send through Amazon SES instead (needs the address confirmed and SES production access).
 
 ## Team helper (chatbot)
@@ -50,6 +52,7 @@ Sign-in emails come from Cognito's built-in sender (`no-reply@verificationemail.
 - Nothing private is in `./public`. The roster, the coach list, the invite list, bios and photos all live in the private R2 bucket (`rams-photos`, no public URL).
 - Sign-in goes through the Worker to Cognito's API (email code only). The ID token is verified on every request (signature against the user pool's keys, issuer, audience, expiry, verified email) and kept in `HttpOnly; Secure; SameSite=Lax` cookies. There is no client secret and no session secret to leak.
 - Asking for a code gives the same answer whether or not the address is invited, and is limited to 5 requests a minute.
+- An account the site finds half signed-up is kept shut until its password has been replaced with one only the site ever knew (`access/holds/` in the bucket), so signing an invited address up directly at Cognito gets a stranger nothing.
 - If the two `COGNITO_*` values are empty or wrong, nobody is signed in and the private parts stay closed.
 - Changes (uploads, edits, invites, notes) must come from the site's own pages.
 - Tests: `node --test test/site.test.mjs`.
