@@ -12,15 +12,15 @@
 //   players/<id>.json         { nick, n, bio, editors: [emails], updatedBy, updatedAt }
 //   access/members.json       invited email addresses
 //   access/admins.json        coaches
-//   team/roster.json          the roster (src/team.js)
+//   team/roster.json          the roster (src/team.js); a player's email is only sent to coaches
 //   kb/notes.json             the team helper's notes
 // Coaches (admins) can do everything. A player's "editors" can change that player's
 // nickname, bio and photo. Admins set who the editors are.
 
 import { getSession, handleAuth, cognitoConfig } from "./auth.js";
-import { roleOf, readMembers, updateMembers, setPeople, membersView, cleanEmail } from "./members.js";
+import { roleOf, readMembers, updateMembers, setPeople, membersView, cleanEmail, adminList, syncPlayerEmails } from "./members.js";
 import { handleChat, handleKb } from "./chat.js";
-import { readRoster, saveRoster } from "./team.js";
+import { readRoster, saveRoster, dropRosterEmails } from "./team.js";
 
 const MAX_IMAGE = 10 * 1024 * 1024;
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -106,7 +106,9 @@ async function handle(request, env, url, user) {
       if (method === "POST") {
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== "object") return bad("Expected JSON");
-        return Response.json(await membersView(await updateMembers(env, email, body), env), noStore);
+        const m = await updateMembers(env, email, body);
+        await forgetUninvited(env, email, m);
+        return Response.json(await membersView(m, env), noStore);
       }
       // Whole list at once: { people: [{ email, coach, players: [ids] }] }.
       // "players" are the player pages that person may edit.
@@ -121,6 +123,7 @@ async function handle(request, env, url, user) {
           if ([...(info.editors || [])].sort().join() === [...editors].sort().join()) continue;
           await env.PHOTOS.put(`players/${p.id}.json`, JSON.stringify({ ...info, editors, updatedBy: email, updatedAt: new Date().toISOString() }), { httpMetadata: { contentType: "application/json" } });
         }
+        await forgetUninvited(env, email, saved);
         return Response.json(await membersView(saved, env), noStore);
       }
       return new Response("Method not allowed", { status: 405 });
@@ -207,7 +210,9 @@ async function handle(request, env, url, user) {
             if (isAdmin) p.editors = info.editors || [];
           })
         );
-        return Response.json({ admin: isAdmin, email, roster: await readRoster(env), players: out }, noStore);
+        // A player's email address is for coaches only.
+        const roster = (await readRoster(env)).map(({ email: playerEmail, ...p }) => (isAdmin && playerEmail ? { ...p, email: playerEmail } : p));
+        return Response.json({ admin: isAdmin, email, roster, players: out }, noStore);
       }
 
       // Coach: replace the roster. Removing a player also removes their bio and photo.
@@ -220,7 +225,27 @@ async function handle(request, env, url, user) {
           await deletePlayerPhotos(env, id);
           await env.PHOTOS.delete(`players/${id}.json`);
         }
-        return Response.json({ roster: saved.players }, noStore);
+        // Player emails. A new address goes on the invite list and may edit that player's own page.
+        // An address taken off the roster loses what the roster gave it.
+        const was = new Map(saved.before.map((p) => [p.id, p.email || ""]));
+        const inUse = new Set(saved.players.map((p) => p.email).filter(Boolean));
+        const add = [];
+        for (const p of saved.players) {
+          if (!p.email || p.email === was.get(p.id)) continue;
+          add.push(p.email);
+          const info = await readInfo(env, p.id);
+          if ((info.editors || []).includes(p.email)) continue;
+          const editors = [...(info.editors || []), p.email].slice(-MAX_EDITORS);
+          await env.PHOTOS.put(`players/${p.id}.json`, JSON.stringify({ ...info, editors, updatedBy: email, updatedAt: new Date().toISOString() }), { httpMetadata: { contentType: "application/json" } });
+        }
+        const drop = [...new Set(was.values())].filter((e) => e && !inUse.has(e));
+        const synced = await syncPlayerEmails(env, email, add, drop);
+        if (synced.error) {
+          await forgetUninvited(env, email, await readMembers(env));
+          return bad(`The roster is saved, but not every player email could be kept. ${synced.error}`);
+        }
+        if (synced.removed.length) await unlinkEditors(env, email, synced.removed);
+        return Response.json({ roster: saved.players, invited: synced.invited, uninvited: synced.removed }, noStore);
       }
 
       const pm = /^\/api\/players\/([a-z0-9-]+)(\/photo)?$/.exec(path);
@@ -282,6 +307,22 @@ async function readInfo(env, id) {
   } catch {
     return {};
   }
+}
+
+// Take these addresses off every player page's editor list.
+async function unlinkEditors(env, by, emails) {
+  for (const p of await readRoster(env)) {
+    const info = await readInfo(env, p.id);
+    const editors = (info.editors || []).filter((e) => !emails.includes(e));
+    if (editors.length === (info.editors || []).length) continue;
+    await env.PHOTOS.put(`players/${p.id}.json`, JSON.stringify({ ...info, editors, updatedBy: by, updatedAt: new Date().toISOString() }), { httpMetadata: { contentType: "application/json" } });
+  }
+}
+
+// After an invite list change: a player's email that is no longer invited comes off the roster too,
+// so a later roster save can't quietly let that address back in.
+async function forgetUninvited(env, by, m) {
+  await dropRosterEmails(env, by, new Set([...Object.keys(m.approved), ...(await adminList(env))]));
 }
 
 async function deletePlayerPhotos(env, id) {

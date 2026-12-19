@@ -1,6 +1,7 @@
 // Who may see the Squad and Photos: coach invites only.
 // Signing in (Cognito) proves an email address. This list decides whether that address is in.
-// Stored in R2 at access/members.json: { approved: { email: { by, at } } }
+// Stored in R2 at access/members.json: { approved: { email: { by, at, player? } } }
+// "player" marks an address that came from the roster (a player's own sign-in).
 // Coaches are always in and manage the list on the site ("Invite list").
 // The coach list is stored in R2 at access/admins.json: { admins: [emails] }.
 // ADMIN_EMAILS (optional, set as a secret in Cloudflare, comma separated) also counts:
@@ -94,6 +95,23 @@ export async function setPeople(env, by, people) {
   await env.PHOTOS.put(KEY, JSON.stringify({ approved }), json);
   await env.PHOTOS.put(ADMINS_KEY, JSON.stringify({ admins, updatedBy: by, updatedAt: now }), json);
   return { emails: [...rows.keys()], approved };
+}
+
+// Roster changes. A player's new address is invited; one taken off the roster is removed again,
+// but only if the roster is what put it on the list (an address the coach invited by hand stays).
+// Returns { invited: [newly invited], removed: [taken off the list] }.
+export async function syncPlayerEmails(env, by, add, drop) {
+  const m = await readMembers(env), now = new Date().toISOString(), invited = [], removed = [];
+  let error;
+  for (const e of drop) if (m.approved[e] && m.approved[e].player) { delete m.approved[e]; removed.push(e); }
+  for (const e of new Set(add)) {
+    if (m.approved[e]) continue;
+    if (Object.keys(m.approved).length >= MAX_APPROVED) { error = `The invite list is full (${MAX_APPROVED} people).`; break; }
+    m.approved[e] = { by, at: now, player: true };
+    invited.push(e);
+  }
+  if (invited.length || removed.length) await env.PHOTOS.put(KEY, JSON.stringify(m), json);
+  return { invited, removed, error };
 }
 
 export const membersView = async (m, env) => ({

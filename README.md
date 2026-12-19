@@ -19,4 +19,6 @@ Team site for the Rams (Girls 6th–8th grade, Winter Flag 2027). The schedule a
 
 Picking this repo up, as a person or an AI tool: start with [AGENTS.md](AGENTS.md).
 
-Setup and day-to-day: [DEPLOY.md](DEPLOY.md). How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Animated diagram: [wilsonkichoi.github.io/rams-architecture.html](https://wilsonkichoi.github.io/rams-architecture.html).
+Setup and day-to-day: [DEPLOY.md](DEPLOY.md). How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+Architecture diagram: [wilsonkichoi.github.io/rams-architecture.html](https://wilsonkichoi.github.io/rams-architecture.html)

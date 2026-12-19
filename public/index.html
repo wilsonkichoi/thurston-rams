@@ -229,11 +229,13 @@ nav .account button:hover,nav .account button:focus-visible{background:#ffffff1f
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .rows{list-style:none;margin:0;padding:0;max-width:720px}
 .rows li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-.roster-rows{display:grid;gap:8px;max-width:720px;margin-top:14px}
-.roster-rows .row{display:grid;grid-template-columns:1fr 1fr 110px auto;gap:8px;align-items:center}
-.roster-rows input{font:16px/1.5 Barlow,sans-serif;padding:9px 11px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink);min-width:0;width:100%}
+.roster-rows{display:grid;gap:8px;max-width:880px;margin-top:14px}
+.roster-rows .row{display:grid;grid-template-columns:1fr 1fr 130px 1.5fr auto;gap:8px;align-items:center}
+.roster-rows input,.roster-rows select{font:16px/1.5 Barlow,sans-serif;padding:9px 11px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink);min-width:0;width:100%}
+.roster-rows select{height:46px;cursor:pointer}
 .roster-rows button{background:none;border:0;color:inherit;font:600 14px Barlow,sans-serif;text-decoration:underline;cursor:pointer;min-height:44px;padding:0 6px}
-@media (max-width:560px){.roster-rows .row{grid-template-columns:1fr 1fr;padding-bottom:8px;border-bottom:1px solid var(--line)}}
+@media (max-width:720px){.roster-rows .row{grid-template-columns:1fr 1fr;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.roster-rows .row input[type=email]{grid-column:1/-1}.roster-rows .row select{order:1}.roster-rows .row button{order:2;justify-self:end}}
 .people-rows{display:grid;gap:0;max-width:720px;margin-top:14px}
 .people-rows .row{display:grid;grid-template-columns:1fr auto auto auto;gap:8px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .people-rows .pick{text-decoration:none;border:2px solid var(--line);border-radius:999px;padding:0 14px;min-height:36px;font-weight:500;white-space:nowrap}
@@ -361,7 +363,7 @@ footer p{margin:0;flex:1 1 260px}
 <section class="band main" id="admin" hidden>
   <div class="wrap">
     <div class="head"><h2>Roster</h2></div>
-    <p class="note" style="max-width:62ch;font-size:15px">Coach only. Add, rename or remove players here, then press Save roster. Only invited team families ever see the names. Removing a player also deletes that player's bio and photo.</p>
+    <p class="note" style="max-width:62ch;font-size:15px">Coach only. Add, rename or remove players here, then press Save roster. Only invited team families ever see the names. Removing a player also deletes that player's bio and photo. A <b>player's email</b> is optional: it puts her on the invite list so she can sign in herself and edit her own page, and only coaches see it.</p>
     <form id="roster-form">
       <div class="roster-rows" id="roster-rows"></div>
       <div class="tools"><button type="button" class="btn" id="roster-add">Add player</button><button type="submit" class="btn solid">Save roster</button><span class="status" id="roster-status" role="status"></span></div>
@@ -371,7 +373,7 @@ footer p{margin:0;flex:1 1 260px}
     <p class="note" style="max-width:62ch;font-size:15px">Coach only. People on this list can open the Squad and Photos after they sign in with that email address. Everyone else sees only the public parts. Tick <b>Coach</b> to let someone edit the roster and this list. Press <b>Can edit</b> to choose the players whose pages that person may edit (bio and photo).</p>
     <form id="invite-form" novalidate>
       <div class="people-rows" id="invite-rows"></div>
-      <div class="tools"><button type="button" class="btn" id="invite-add">Add parent</button><button type="submit" class="btn solid">Save invite list</button><span class="status" id="invite-status" role="status"></span></div>
+      <div class="tools"><button type="button" class="btn" id="invite-add">Add user</button><button type="submit" class="btn solid">Save invite list</button><span class="status" id="invite-status" role="status"></span></div>
     </form>
   </div>
 </section>
