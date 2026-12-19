@@ -58,6 +58,17 @@ function noise(bus, { at = 0, dur = 0.2, vol = 0.2, f = 1200, f2 = 0, q = 1, kin
   s.connect(flt); flt.connect(g); g.connect(bus); s.start(t, Math.random()); s.stop(t + dur + 0.03);
 }
 const notes = (bus, list, step, opt = {}) => list.forEach((m, i) => { if (m) tone(bus, { f: hz(m), at: i * step, dur: step * 1.6, ...opt }); });
+// The same, starting `from` seconds from now.
+const list = (bus, ms, step, opt, from) => ms.forEach((m, i) => { if (m) tone(bus, { f: hz(m), dur: step * 1.6, ...opt, at: from + i * step }); });
+// The sting for a special move: a rush upward, a thump, a crash and a held chord (MIDI notes).
+function sting(chord, vol) {
+  noise(sfxBus, { dur: 0.2, vol: 0.2, f: 400, f2: 6000, q: 1.2, attack: 0.15 });
+  tone(sfxBus, { f: 110, f2: 880, dur: 0.2, vol: 0.12, type: "sawtooth", attack: 0.12 });
+  tone(sfxBus, { f: 150, f2: 38, at: 0.2, dur: 0.45, vol: 0.5, type: "sine" });
+  noise(sfxBus, { at: 0.2, dur: 0.7, vol: 0.2, f: 5200, q: 0.6, kind: "highpass" });
+  noise(sfxBus, { at: 0.2, dur: 0.12, vol: 0.3, f: 900, q: 0.7 });
+  chord.forEach((m, i) => { tone(sfxBus, { f: hz(m), at: 0.2, dur: 0.75, vol: vol * (i ? 0.7 : 1), type: "sawtooth", vib: 5 }); tone(sfxBus, { f: hz(m + 12), at: 0.2 + i * 0.03, dur: 0.6, vol: vol * 0.35 }); });
+}
 const cheer = (vol = 0.22, dur = 1.8) => { noise(sfxBus, { dur, vol, f: 900, f2: 1900, q: 0.5, attack: 0.25 }); noise(sfxBus, { dur: dur * 0.8, vol: vol * 0.5, f: 2600, q: 0.8, attack: 0.4 }); };
 const groan = () => noise(sfxBus, { dur: 0.9, vol: 0.12, f: 700, f2: 320, q: 0.7, attack: 0.15 });
 function whistle(long) {
@@ -85,14 +96,43 @@ const SFX = {
   nogood: () => notes(sfxBus, [64, 60], 0.14, { vol: 0.12, type: "triangle" }),
   first: () => notes(sfxBus, [72, 79], 0.09, { vol: 0.12, type: "triangle" }),
   tick: () => tone(sfxBus, { f: 1200, dur: 0.04, vol: 0.09, type: "square" }),
-  // Special moves.
-  fire: () => { noise(sfxBus, { dur: 0.7, vol: 0.28, f: 300, f2: 2400, q: 0.6, kind: "lowpass" }); tone(sfxBus, { f: 110, f2: 660, dur: 0.5, vol: 0.14, type: "sawtooth" }); },
-  fireOn: () => { noise(sfxBus, { dur: 0.3, vol: 0.14, f: 500, f2: 1600, q: 0.7 }); tone(sfxBus, { f: 330, f2: 660, dur: 0.2, vol: 0.09, type: "sawtooth" }); },
-  pump: () => { tone(sfxBus, { f: 880, dur: 0.06, vol: 0.13 }); tone(sfxBus, { f: 880, at: 0.11, dur: 0.06, vol: 0.13 }); noise(sfxBus, { at: 0.02, dur: 0.12, vol: 0.1, f: 1800, q: 2 }); },
-  turbo: () => { tone(sfxBus, { f: 220, f2: 1760, dur: 0.45, vol: 0.13, type: "sawtooth" }); noise(sfxBus, { dur: 0.5, vol: 0.14, f: 800, f2: 5000, q: 1.2 }); },
-  dash: () => { tone(sfxBus, { f: 1400, f2: 300, dur: 0.22, vol: 0.14 }); noise(sfxBus, { dur: 0.25, vol: 0.16, f: 4000, f2: 900, q: 1.4 }); },
-  freeze: () => { notes(sfxBus, [96, 91, 88, 84, 79], 0.05, { vol: 0.09, type: "sine" }); noise(sfxBus, { dur: 0.5, vol: 0.08, f: 6000, q: 3, kind: "highpass" }); },
-  read: () => { tone(sfxBus, { f: 988, dur: 0.1, vol: 0.12, type: "sine" }); tone(sfxBus, { f: 1480, at: 0.12, dur: 0.25, vol: 0.12, type: "sine", vib: 9 }); },
+  // Special moves. First the sting that goes with the comic panel: a rush upward, then a hit and a chord.
+  cutin: () => sting([50, 57, 62, 66], 0.2),
+  cutinThem: () => sting([46, 52, 58, 61], 0.16),
+  fireHit: () => { tone(sfxBus, { f: 140, f2: 36, dur: 0.5, vol: 0.4, type: "sine" }); noise(sfxBus, { dur: 0.5, vol: 0.3, f: 2400, f2: 300, q: 0.5, kind: "lowpass" }); for (let i = 0; i < 6; i++) noise(sfxBus, { at: 0.08 + i * 0.06, dur: 0.04, vol: 0.14, f: 3000 + i * 400, q: 2 }); },
+  fire: () => {
+    noise(sfxBus, { dur: 1.1, vol: 0.34, f: 260, f2: 3200, q: 0.5, kind: "lowpass", attack: 0.03 });
+    tone(sfxBus, { f: 90, f2: 720, dur: 0.6, vol: 0.18, type: "sawtooth" }); tone(sfxBus, { f: 136, f2: 1080, dur: 0.6, vol: 0.1, type: "sawtooth" });
+    tone(sfxBus, { f: 120, f2: 40, dur: 0.35, vol: 0.32, type: "sine" });
+    for (let i = 0; i < 9; i++) noise(sfxBus, { at: 0.15 + i * 0.09, dur: 0.035, vol: 0.1, f: 2500 + (i % 3) * 900, q: 2.5 });
+  },
+  fireOn: () => { noise(sfxBus, { dur: 0.4, vol: 0.2, f: 500, f2: 2200, q: 0.7 }); tone(sfxBus, { f: 220, f2: 880, dur: 0.28, vol: 0.12, type: "sawtooth" }); list(sfxBus, [69, 76, 81], 0.06, { vol: 0.09 }, 0.1); },
+  pump: () => {
+    noise(sfxBus, { dur: 0.16, vol: 0.2, f: 900, f2: 3200, q: 1.5 }); noise(sfxBus, { at: 0.18, dur: 0.16, vol: 0.16, f: 3200, f2: 900, q: 1.5 });
+    tone(sfxBus, { f: 300, f2: 900, at: 0.02, dur: 0.14, vol: 0.14 }); tone(sfxBus, { f: 900, f2: 240, at: 0.2, dur: 0.22, vol: 0.14 });
+    list(sfxBus, [88, 87, 88, 87, 88, 87], 0.05, { vol: 0.06, type: "sine" }, 0.38);
+  },
+  turbo: () => {
+    tone(sfxBus, { f: 110, f2: 1760, dur: 0.6, vol: 0.17, type: "sawtooth", vib: 28 }); tone(sfxBus, { f: 165, f2: 2640, dur: 0.6, vol: 0.08, type: "square" });
+    noise(sfxBus, { dur: 0.8, vol: 0.2, f: 600, f2: 6000, q: 1.1 });
+    tone(sfxBus, { f: 130, f2: 45, dur: 0.25, vol: 0.3, type: "sine" });
+    list(sfxBus, [72, 76, 79, 84, 88, 91], 0.045, { vol: 0.1 }, 0.3);
+  },
+  dash: () => {
+    tone(sfxBus, { f: 2200, f2: 260, dur: 0.28, vol: 0.17 }); noise(sfxBus, { dur: 0.4, vol: 0.22, f: 5000, f2: 700, q: 1.3 });
+    tone(sfxBus, { f: 130, f2: 50, dur: 0.2, vol: 0.26, type: "sine" });
+    list(sfxBus, [91, 86, 84, 79], 0.04, { vol: 0.09 }, 0.12);
+  },
+  freeze: () => {
+    list(sfxBus, [100, 96, 93, 91, 88, 84, 81, 79], 0.045, { vol: 0.11, type: "sine" }, 0); list(sfxBus, [103, 100, 96, 93], 0.09, { vol: 0.05, type: "triangle" }, 0.02);
+    noise(sfxBus, { dur: 0.9, vol: 0.12, f: 7000, q: 3, kind: "highpass" });
+    noise(sfxBus, { at: 0.34, dur: 0.07, vol: 0.3, f: 4200, q: 1.2 }); tone(sfxBus, { f: 180, f2: 60, at: 0.34, dur: 0.3, vol: 0.28, type: "sine" });
+  },
+  read: () => {
+    tone(sfxBus, { f: 2300, f2: 1500, dur: 0.32, vol: 0.12, type: "sawtooth", vib: 30 }); tone(sfxBus, { f: 2500, f2: 1700, at: 0.3, dur: 0.22, vol: 0.08, type: "sawtooth", vib: 30 });
+    tone(sfxBus, { f: 988, at: 0.1, dur: 0.14, vol: 0.14, type: "sine" }); tone(sfxBus, { f: 1480, at: 0.26, dur: 0.4, vol: 0.14, type: "sine", vib: 9 });
+    list(sfxBus, [76, 83, 88, 95], 0.06, { vol: 0.07, type: "triangle" }, 0.3);
+  },
   win: () => { notes(sfxBus, [72, 72, 72, 76, 79, 76, 79, 84], 0.13, { vol: 0.15 }); notes(sfxBus, [48, 55, 52, 55, 48, 55, 60, 60], 0.13, { vol: 0.15, type: "triangle" }); cheer(0.24, 3); },
   loss: () => notes(sfxBus, [67, 65, 63, 60, 0, 55], 0.2, { vol: 0.13, type: "triangle" }),
   tie: () => notes(sfxBus, [67, 72, 67, 72], 0.16, { vol: 0.12, type: "triangle" }),
@@ -165,8 +205,17 @@ export function musicStop() {
   if (crowd) { try { crowd.s.stop(ac.currentTime + 0.3); } catch {} crowd.g.gain.setTargetAtTime(0, ac.currentTime, 0.08); crowd = null; }
 }
 // While you pick routes the music drops back, as if heard from the huddle. During the play it opens up.
+let level = 0.36, ducked = 0;
 export function musicMood(live) {
   if (!ac) return;
+  level = live ? 0.5 : 0.36;
   musicLow.frequency.setTargetAtTime(live ? 9000 : 900, ac.currentTime, 0.12);
-  musicBus.gain.setTargetAtTime(playing ? (live ? 0.5 : 0.36) : 0, ac.currentTime, 0.12);
+  musicBus.gain.setTargetAtTime(playing ? level * (ducked ? 0.2 : 1) : 0, ac.currentTime, 0.12);
+}
+// Turn the music right down for a moment, so a special move's sounds have the room to themselves.
+export function duck(secs = 1.5) {
+  if (!ac) return;
+  clearTimeout(ducked);
+  musicBus.gain.setTargetAtTime(playing ? level * 0.2 : 0, ac.currentTime, 0.03);
+  ducked = setTimeout(() => { ducked = 0; if (ac) musicBus.gain.setTargetAtTime(playing ? level : 0, ac.currentTime, 0.2); }, secs * 1000);
 }

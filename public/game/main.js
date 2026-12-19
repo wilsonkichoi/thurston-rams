@@ -26,9 +26,10 @@ const ORDER = ["X", "Y", "C", "Z"];
 const IDX = { C: 1, X: 2, Y: 3, Z: 4 };
 const GOLD = "#f2c81e";
 
-const S = { root: null, me: null, roster: [], board: null, g: null, qbId: "", tips: true, auto: true, key: "", hike: 0, down: false, paused: false, looks: null, lookKey: -1, hint: "", look: null, seed: 1, last: {} };
+const S = { root: null, me: null, roster: [], board: null, g: null, qbId: "", tips: true, auto: true, key: "", hike: 0, down: false, paused: false, looks: null, lookKey: -1, hint: "", look: null, seed: 1, last: {}, cuts: [], cut: null, movesNew: true };
 S.tips = store("rams-drive-tips") !== "off";
 S.auto = store("rams-drive-auto") !== "off";
+S.movesNew = store("rams-drive-moves") !== "used"; // nobody on this phone has tried a special move yet
 try { S.look = JSON.parse(store("rams-drive-look") || "null"); } catch {}
 if (!S.look || typeof S.look !== "object") S.look = { skin: Math.floor(Math.random() * A.SKINS.length), hair: Math.floor(Math.random() * 5), style: Math.floor(Math.random() * A.STYLES.length) };
 
@@ -61,7 +62,7 @@ const HOW = `<ol class="how">
   <li><b>Snap the ball.</b> Auto QB throws to the first receiver who gets open. Or tap a name to throw to her yourself.</li>
   <li><b>After the catch,</b> press and hold where she should run.</li>
   <li><b>On defense,</b> press and hold where you want to go. Reach the girl with the ball to pull her flag.</li>
-  <li><b>Special moves</b> are the gold buttons on the field. Each works <b>once a game</b>.</li></ol>`;
+  <li><b>Special moves</b> are the glowing gold buttons at the bottom of the field. Tap one when it glows. Each works <b>once a game</b>.</li></ol>`;
 const MORE = `<p class="quiet">Want to throw every pass yourself? Switch Auto QB off, next to the Snap button. Then you can also drag the quarterback around behind the line to get away from the rusher.</p>`;
 const RULES_HTML = `<ol class="how">
   <li>A game is <b>3 drives for each team</b>. Every drive starts on the offense's own 5-yard line.</li>
@@ -126,12 +127,19 @@ function play() {
   for (const ev of ["pointerup", "pointercancel", "pointerleave"]) cv.addEventListener(ev, onUp);
   $("panel").addEventListener("click", onPanel);
   $("sheet").addEventListener("click", onSheet);
-  $("specials").addEventListener("click", (e) => { const t = e.target.closest("button"); if (t && S.g && E.useSpecial(S.g, t.dataset.sp)) { if (t.dataset.sp === "fire") Snd.sfx("fireOn"); S.key = ""; } });
+  $("specials").addEventListener("click", (e) => {
+    const t = e.target.closest("button"); if (!t || !S.g || S.paused) return;
+    Snd.unlock();
+    if (!E.useSpecial(S.g, t.dataset.sp)) return;
+    if (t.dataset.sp === "fire") Snd.sfx(S.g.play.armed.fire ? "fireOn" : "tap");
+    if (S.movesNew) { S.movesNew = false; store("rams-drive-moves", "used"); }
+    S.key = "";
+  });
   addEventListener("resize", resize);
   if (window.ResizeObserver) new ResizeObserver(resize).observe($("wrap"));
   addEventListener("keydown", onKey); addEventListener("keyup", onKey);
   resize();
-  S.key = ""; S.hike = 0; S.lookKey = -1; S.looks = null; S.paused = false; S.last = {}; fresh = true;
+  S.key = ""; S.hike = 0; S.lookKey = -1; S.looks = null; S.paused = false; S.last = {}; S.cuts = []; S.cut = null; S.was = null; fresh = true;
   last = performance.now();
   cancelAnimationFrame(raf);
   raf = requestAnimationFrame(frame);
@@ -164,6 +172,7 @@ function makeLooks() {
 function onDown(e) {
   const g = S.g; if (!g || S.paused) return;
   e.preventDefault(); Snd.unlock();
+  if (view.cutting) return; // the play is stopped while a special move's panel is up
   S.down = true;
   try { cv.setPointerCapture(e.pointerId); } catch {}
   const p = view.ground(e.clientX, e.clientY), P = g.play, recv = () => view.nearestOnScreen(e.clientX, e.clientY, P.off.slice(1));
@@ -176,7 +185,7 @@ function onDown(e) {
   } else if (g.mode === "live") g.input.move = p || g.input.move;
 }
 function onMove(e) {
-  const g = S.g; if (!g || !S.down || g.mode !== "live" || S.paused) return;
+  const g = S.g; if (!g || !S.down || g.mode !== "live" || S.paused || view.cutting) return;
   const p = view.ground(e.clientX, e.clientY); if (!p) return;
   if (g.poss === "us") { if (g.play.phase === "run") g.input.steer = p; else if (g.play.phase === "pocket" && g.input.qb) g.input.qb = p; }
   else g.input.move = p;
@@ -188,7 +197,7 @@ function onUp() {
 const held = {};
 function onKey(e) {
   const g = S.g; if (!g || !cv || !cv.isConnected || S.paused) return;
-  if (e.type === "keydown") { const n = "1234".indexOf(e.key); if (n >= 0 && g.poss === "us" && g.mode === "live") E.throwTo(g, IDX[ORDER[n]]); }
+  if (e.type === "keydown") { const n = "1234".indexOf(e.key); if (n >= 0 && g.poss === "us" && g.mode === "live" && !view.cutting) E.throwTo(g, IDX[ORDER[n]]); }
   if (e.key.startsWith("Arrow")) { held[e.key] = e.type === "keydown"; e.preventDefault(); }
 }
 // Arrow keys move the quarterback (or your defender) on a computer.
@@ -203,7 +212,7 @@ function onPanel(e) {
   const g = S.g, t = e.target.closest("button"); if (!t || !g) return;
   Snd.unlock();
   if (t.dataset.role) { Snd.sfx("tap"); openSheet(t.dataset.role); }
-  else if (t.dataset.throw) E.throwTo(g, +t.dataset.throw);
+  else if (t.dataset.throw) { if (!view.cutting) E.throwTo(g, +t.dataset.throw); }
   else if (t.dataset.job) { Snd.sfx("pick"); E.setRole(g, t.dataset.job); S.key = ""; }
   else if (t.dataset.xp) { Snd.sfx("pick"); E.chooseXp(g, +t.dataset.xp); fresh = true; }
   else if (t.id === "auto") setAuto(!S.auto);
@@ -318,13 +327,37 @@ function renderPanel() {
   }
   el.innerHTML = h;
   el.className = "panel " + g.mode;
-  // Special moves for the side you are playing: each once a game.
-  const side = us ? "o" : "d", showMoves = g.mode === "call" || g.mode === "live";
-  $("specials").innerHTML = !showMoves ? "" : E.SPECIAL_IDS.filter((id) => E.SPECIALS[id].side === side).map((id) => {
-    const left = g.specials.us[id], on = id === "fire" && P.armed.fire;
-    return `<button type="button" data-sp="${id}" class="${on ? "on" : ""}${left ? "" : " used"}" title="${esc(E.SPECIALS[id].what)}"${E.canUse(g, id) ? "" : " disabled"}><b>${E.SPECIALS[id].name}</b><span>${on ? "Ready" : left ? "1 left" : "Used"}</span></button>`;
-  }).join("");
+  renderMoves(g);
+  // On a short phone a tall panel reaches up over the bottom of the field: keep the move buttons clear of it.
+  const lift = 6 + Math.max(0, el.offsetHeight - el.parentNode.clientHeight);
+  $("specials").style.bottom = lift + "px";
+  view.setPad($("specials").offsetHeight ? $("specials").offsetHeight + lift : 0);
   if (g.mode !== "call" && !S.paused) $("sheet").hidden = true;
+}
+// Special moves for the side you are playing, each once a game. The buttons are built once for a side and
+// then only changed, so a tap is never lost because a button was swapped out under the finger.
+function renderMoves(g) {
+  const el = $("specials"), P = g.play, us = g.poss === "us", live = g.mode === "live", late = live && P.phase !== "pocket" && P.phase !== "pre";
+  const ids = g.mode === "call" || live ? E.SPECIAL_IDS.filter((id) => (E.SPECIALS[id].side === "o") === us) : [];
+  if (el.dataset.ids !== ids.join()) {
+    el.dataset.ids = ids.join();
+    el.innerHTML = !ids.length ? "" : `<p class="sp-label" id="sp-label"></p><div class="sp-row">${ids.map((id) =>
+      `<button type="button" data-sp="${id}" title="${esc(E.SPECIALS[id].what)}"><img src="${A.icon(id)}" alt="" width="28" height="28"><span><b>${E.SPECIALS[id].name}</b><small></small></span></button>`).join("")}</div>`;
+  }
+  if (!ids.length) return;
+  let glowing = false;
+  for (const b of el.querySelectorAll("button")) {
+    const id = b.dataset.sp, lit = id === "fire" && P.armed.fire, can = E.canUse(g, id);
+    const state = g.specials.us[id] < 1 ? "used" : lit ? "lit" : can ? "ready" : "wait";
+    const when = id === "turbo" ? "After the catch" : late ? "Next play" : id === "fire" || id === "read" ? "Before the throw" : "After the snap";
+    const say = state === "used" ? "Used" : state === "lit" ? "Lit for this pass" : state === "ready" ? (id === "fire" ? "Tap to light it" : "Tap to use") : when;
+    if (b.className !== state) b.className = state;
+    if (b.disabled !== !can) b.disabled = !can;
+    const small = b.querySelector("small"); if (small.textContent !== say) small.textContent = say;
+    glowing = glowing || state === "ready";
+  }
+  const label = $("sp-label"), fresh1 = S.movesNew && glowing, words = fresh1 ? "Tap a glowing button for a special move" : "Special moves · once a game each";
+  if (label.textContent !== words) { label.textContent = words; label.className = "sp-label" + (fresh1 ? " new" : ""); }
 }
 const WORD = { td: "TOUCHDOWN!", int: "INTERCEPTED", incomplete: "INCOMPLETE", sack: "FLAG PULLED", clock: "7 SECONDS", down: "FLAG PULLED" };
 
@@ -332,8 +365,10 @@ const WORD = { td: "TOUCHDOWN!", int: "INTERCEPTED", incomplete: "INCOMPLETE", s
 function react(g, was) {
   const P = g.play, L = S.last, us = g.poss === "us";
   if (was.mode === "call" && g.mode === "live") { Snd.sfx("hike"); Snd.musicMood(true); view.callOut("HIKE!", "#ffffff", 0.6); }
-  if (was.phase === "pocket" && P.phase === "air") Snd.sfx(P.ball.fire ? "fire" : "throw");
+  if (was.phase === "pocket" && P.phase === "air") { L.fire = !!P.ball.fire; if (!L.fire) Snd.sfx("throw"); } // a Fire Pass roars when its panel closes
   if (was.phase === "air" && P.phase === "run") { Snd.sfx("catch"); view.burst("catch", P.carrier); }
+  // A Fire Pass lands with a bang, caught or not.
+  if (was.phase === "air" && P.phase !== "air" && L.fire) { L.fire = false; const at = P.carrier || P.ball.to; view.burst("fire", at); view.burst("boom", at); view.shake(0.4, 4); Snd.sfx("fireHit"); }
   if (g.mode === "live" && P.phase === "pocket") { const left = Math.ceil(E.RULES.CLOCK - P.t); if (left <= 3 && left !== L.tick) { L.tick = left; Snd.sfx("tick"); } } else L.tick = 0;
   if (was.mode === "live" && g.mode === "dead") {
     const r = g.result, good = r.kind === "td" || r.good, ours = good ? us : r.kind === "int" || r.kind === "sack" || r.how === "breakup" ? !us : false;
@@ -349,13 +384,31 @@ function react(g, was) {
     else { Snd.sfx("flag"); view.burst("flag", r.kind === "sack" ? P.off[0] : P.carrier, A.TEAMS[us ? "rams" : "vis"].flag); if (!us) view.cheer(1.5); }
     if (r.first) Snd.sfx("first");
   }
-  while (g.events.length) {
-    const ev = g.events.shift(), mine = ev.by === "us";
-    view.callOut((mine ? "" : "VISITORS: ") + E.SPECIALS[ev.id].name.toUpperCase() + "!", mine ? GOLD : "#ff6b61", 1.1);
-    if (ev.id !== "fire") Snd.sfx(ev.id);
-    if (ev.id === "freeze") for (const o of P.off.slice(1)) view.burst("ice", o);
-    S.key = "";
-  }
+  // Special moves that were just used wait in line for their comic panel (see frame()).
+  while (g.events.length) { S.cuts.push(g.events.shift()); S.key = ""; }
+}
+
+// A special move stops the play for a moment and gets a comic panel: the player doing it, close up, and
+// the name of the move. Then the play goes on with the move in effect.
+function startCut(g, ev) {
+  const P = g.play, mine = ev.by === "us", theirs = (d) => S.looks.them[d ? (d.role === "CB" ? d.cover : d.role === "S" ? 1 : 0) : 1];
+  let look, name = "Visitors";
+  if (mine) { const i = ev.id === "turbo" && P.carrier ? P.carrier.i : 0; look = S.looks.us[i]; name = (g.lineup[i] || {}).first || "Rams"; }
+  else look = ev.id === "turbo" && P.carrier ? S.looks.them[P.carrier.i] : ev.id === "dash" ? theirs(P.fx.dasher) : ev.id === "fire" || ev.id === "pump" ? S.looks.them[0] : S.looks.them[1];
+  view.cutIn({ id: ev.id, mine, look: look || S.looks.them[0], name: name.slice(0, 10), title: E.SPECIALS[ev.id].name });
+  Snd.duck(1.7); Snd.sfx(mine ? "cutin" : "cutinThem");
+  S.cut = ev;
+}
+// The panel has closed: the move goes off, with its own sound and sparks.
+function landCut(g, ev) {
+  const P = g.play, mine = ev.by === "us";
+  Snd.sfx(ev.id);
+  if (ev.id === "freeze") for (const o of P.off.slice(1)) view.burst("ice", o);
+  if (ev.id === "turbo" && P.carrier) view.burst("boom", P.carrier);
+  if (ev.id === "dash" && P.fx.dasher) view.burst("flag", P.fx.dasher, "#8fe3ff");
+  if (ev.id === "pump") view.burst("catch", P.off[0]);
+  if (ev.id === "fire") view.burst("fire", P.off[0]);
+  if (ev.id === "read" && mine && P.off[P.fx.read]) view.burst("catch", P.off[P.fx.read]);
 }
 
 function frame(now) {
@@ -364,17 +417,24 @@ function frame(now) {
   raf = requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (S.lookKey !== g.idx) { S.lookKey = g.idx; makeLooks(); }
-  const was = { mode: g.mode, phase: g.play.phase };
-  if (!S.paused) {
+  // What the last frame saw. A tap between frames (Snap, a throw) changes the game too, so compare with that.
+  const was = S.was || { mode: g.mode, phase: g.play.phase };
+  if (!S.paused && !view.cutting) {
     if (S.hike && now >= S.hike) { S.hike = 0; E.snap(g); }
     keysToInput(g);
     E.tick(g, dt);
   }
   react(g, was);
+  S.was = { mode: g.mode, phase: g.play.phase };
+  if (!view.cutting) {
+    if (S.cut) { landCut(g, S.cut); S.cut = null; }
+    const ev = S.cuts.shift();
+    if (ev && (g.mode === "live" || g.mode === "call")) startCut(g, ev); else S.cuts.length = 0;
+  }
   const P = g.play, key = [g.mode, g.poss, P.phase, g.idx, g.drive.down, g.drive.phase, g.role, P.armed.fire, S.auto, S.tips, ...E.SPECIAL_IDS.map((id) => +E.canUse(g, id))].join("|");
   if (key !== S.key) { S.key = key; renderPanel(); }
   if (g.mode === "live" && P.phase === "pocket") $("clock-bar").style.width = Math.max(0, 100 * (1 - P.t / E.RULES.CLOCK)) + "%";
-  view.draw(S, now / 1000, S.paused ? 0 : dt, fresh);
+  view.draw(S, now / 1000, S.paused || view.cutting ? 0 : dt, fresh);
   fresh = false;
 }
 

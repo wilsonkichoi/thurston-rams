@@ -21,6 +21,10 @@ export function createView(cv, opt = {}) {
   let LW = 270, LH = 330, K = 3, F = 200, CX = 135, CY = 200, horizon = 0, flip = false, cheer = 0, t = 0, sm = 1;
   const cam = { x: 15, y: -17 }, parts = [], confetti = [], ghosts = [];
   let banner = null, call = null;
+  // Special moves: the comic panel on show, the move that has just landed, and a shake of the whole picture.
+  let cut = null, boost = null, ox = 0, oy = 0, pad = 0, padWant = 0, dots = 1;
+  const shaking = { until: 0, secs: 1, amp: 0 };
+  const calm = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const tiles = {};
   const tile = (str, col) => tiles[str + col] || (tiles[str + col] = A.textTile(str, col));
 
@@ -32,9 +36,13 @@ export function createView(cv, opt = {}) {
     cv.style.width = (LW * K) / dpr + "px"; cv.style.height = (LH * K) / dpr + "px";
     sm = Math.max(2, Math.round(K * 0.7)) / K; // small print: a whole number of screen pixels per dot
     F = (LW * ((BACK + 4) * COS + CAM_H * SIN)) / FIT;
-    CX = LW / 2;
-    const q = (BACK * SIN - CAM_H * COS) / (BACK * COS + CAM_H * SIN); // where your own player stands
-    CY = LH - Math.round(LW * 0.27) + F * q;
+    CX = LW / 2; dots = dpr / K;
+    place();
+  }
+  // Your own player stands a little above the buttons that lie over the bottom of the field.
+  function place() {
+    const q = (BACK * SIN - CAM_H * COS) / (BACK * COS + CAM_H * SIN);
+    CY = LH - Math.max(Math.round(LW * 0.31), Math.round(pad * dots + LW * 0.1)) + F * q;
     horizon = CY - F * Math.tan(TILT);
   }
 
@@ -91,7 +99,7 @@ export function createView(cv, opt = {}) {
     const ux = (r[0] - l[0]) / img.width, vx = (near[0] - far[0]) / img.height, vy = (near[1] - far[1]) / img.height;
     c.save();
     c.globalAlpha = alpha;
-    c.setTransform(K * ux, 0, K * vx, K * vy, K * (far[0] - (ux * img.width) / 2), K * far[1]);
+    c.setTransform(K * ux, 0, K * vx, K * vy, K * (far[0] - (ux * img.width) / 2 + ox), K * (far[1] + oy));
     c.drawImage(img, 0, 0);
     c.restore();
   }
@@ -273,7 +281,9 @@ export function createView(cv, opt = {}) {
       const img = A.player(look, st.view, st.pose, st.frame, p === lost);
       const dashing = live && p === fx.dasher && P.t < fx.dash, turbo = live && p === P.carrier && P.tRun < fx.turbo;
       if ((dashing || turbo) && (!ghosts.length || t - ghosts[ghosts.length - 1].at > 0.045)) ghosts.push({ img, x: e.x, y: e.y, mirror: st.mirror, at: t, alpha: 0.5 });
-      if (turbo && hash(Math.floor(t * 60)) < 0.6) spark(e.x, e.y, 0.2, GOLD, 0.5);
+      if (turbo || dashing) { c.fillStyle = (turbo ? "rgba(255,214,46," : "rgba(90,210,255,") + (0.4 + 0.15 * Math.sin(t * 30)) + ")"; c.beginPath(); c.ellipse(sx, sy, s * 2.1, s * 0.85, 0, 0, 7); c.fill(); }
+      if (turbo) for (let n = 0; n < 2; n++) spark(e.x + (hash(t, n) - 0.5) * 1.4, e.y - 0.4, 0.3 + hash(t, n + 4) * 1.6, n ? "#ffffff" : GOLD, 0.55, 0.4, 0.34);
+      if (dashing && hash(Math.floor(t * 60)) < 0.8) spark(e.x, e.y, 1.2, "#8fe3ff", 0.45, 0.2, 0.3);
       billboard(img, e.x, e.y, 0, (TALL * A.SPR.h) / A.SPR.tall, st.mirror);
       const head = sy - s * TALL;
       // Freeze: the receivers are iced over.
@@ -282,23 +292,40 @@ export function createView(cv, opt = {}) {
         c.fillStyle = "#ffffff"; c.fillRect(sx - s * 1.1, head - 2, s * 0.5, 1); c.fillRect(sx + s * 0.4, head + s, s * 0.5, 1); c.fillRect(sx - s * 0.3, sy - 2, s * 0.6, 1);
         if (hash(Math.floor(t * 30), p.i) < 0.25) spark(e.x + (hash(t, 1) - 0.5) * 2, e.y, 2.5, "#dff5ff", 0.7, 0);
       }
-      // Eagle Eye: a gold arrow over the receiver the ball is going to.
+      // Eagle Eye: a target on the grass and a big gold arrow over the receiver the ball is going to.
       if (live && fx.read === p.i && p.route && P.phase !== "run") {
-        const ay = Math.round(head - 12 + Math.sin(t * 9) * 2), ax = Math.round(sx);
-        c.fillStyle = NAVY; c.fillRect(ax - 5, ay - 1, 11, 4); c.fillStyle = GOLD;
-        for (let k = 0; k < 5; k++) c.fillRect(ax - 4 + k, ay + k, 9 - k * 2, 1);
+        const ay = Math.round(head - 17 + Math.sin(t * 9) * 3), ax = Math.round(sx), beat = 1 + 0.25 * Math.sin(t * 12);
+        c.strokeStyle = GOLD; c.lineWidth = 2; c.beginPath(); c.ellipse(sx, sy, s * 1.7 * beat, s * 0.68 * beat, 0, 0, 7); c.stroke();
+        c.strokeStyle = "#ffffff"; c.lineWidth = 1; c.beginPath(); c.ellipse(sx, sy, s * 2.3 * beat, s * 0.92 * beat, 0, 0, 7); c.stroke();
+        c.fillStyle = NAVY; c.fillRect(ax - 4, ay - 6, 9, 8); for (let k = 0; k < 8; k++) c.fillRect(ax - 8 + k, ay + 1 + k, 17 - k * 2, 2);
+        c.fillStyle = GOLD; c.fillRect(ax - 3, ay - 5, 7, 7); for (let k = 0; k < 7; k++) c.fillRect(ax - 7 + k, ay + 2 + k, 15 - k * 2, 1);
       }
-      // Pump Fake: the defenders who bit on it.
-      if (live && P.t < fx.pump && !e.offense && !p.human && (p.role !== "R" || !p.rush) && !P.carrier) A.pixText(c, "!", sx, head - 10, 1, GOLD, "center", NAVY);
-      // Fire Pass switched on: flames around the ball in her hand.
-      if (p.role === "QB" && P.armed.fire && us && (P.phase === "pre" || P.phase === "pocket") && hash(Math.floor(t * 40)) < 0.7) spark(e.x + 1.2, e.y, 2.9, hash(t) < 0.5 ? "#ff9b2f" : "#ffd23f", 0.4, 1.5);
+      // Pump Fake: the defenders who bit on it stand there seeing stars.
+      if (live && P.t < fx.pump && !e.offense && !p.human && (p.role !== "R" || !p.rush) && !P.carrier) {
+        A.pixText(c, "?!", sx + Math.round(Math.sin(t * 30 + p.x) * 1.5), head - 18, 2, "#ffe45c", "center", NAVY);
+        for (let n = 0; n < 3; n++) { const a = t * 7 + n * 2.1; c.fillStyle = n ? "#ffffff" : "#c9b3ff"; c.fillRect(Math.round(sx + Math.cos(a) * s * 1.2), Math.round(head + 2 + Math.sin(a) * s * 0.35), 2, 2); }
+      }
+      // Their Eagle Eye: every defender has seen your throw coming.
+      if (live && fx.jump && us && !e.offense && P.phase === "air") A.pixText(c, "!!", sx, head - 11, 1, "#ff6b61", "center", NAVY);
+      // Fire Pass switched on: the ball burns in her hand.
+      if (p.role === "QB" && P.armed.fire && us && (P.phase === "pre" || P.phase === "pocket")) {
+        c.fillStyle = "rgba(255,140,30," + (0.22 + 0.1 * Math.sin(t * 14)) + ")"; c.beginPath(); c.ellipse(sx, sy, s * 2, s * 0.8, 0, 0, 7); c.fill();
+        for (let n = 0; n < 2; n++) spark(e.x + 1.2 + (hash(t, n) - 0.5) * 0.8, e.y, 2.6, ["#ff5a1f", "#ff9b2f", "#ffd23f"][Math.floor(hash(t, n + 3) * 3)], 0.5, 2.2, 0.36);
+      }
     }
   }
 
   function drawBall(P, sx, sy, s) {
     const b = P.ball, k = b.t / b.T, h = 1.8 + Math.sin(Math.PI * k) * Math.min(5, b.len / 4), [vx, vy] = tv(b);
     c.fillStyle = "rgba(0,0,0,.3)"; c.beginPath(); c.ellipse(sx, sy, s * 0.5, s * 0.2, 0, 0, 7); c.fill();
-    if (b.fire) { for (let n = 0; n < 2; n++) spark(vx + (hash(t, n) - 0.5) * 0.6, vy, h, ["#fff3a0", "#ffd23f", "#ff9b2f", "#ff5a1f"][Math.floor(hash(t, n + 9) * 4)], 0.45, 0.5); billboard(props.fireball[Math.floor(t * 14) & 1], vx, vy, h - 0.6, 1.6); }
+    if (b.fire) {
+      // A comet: light on the grass under it, a long tail of flame behind it.
+      c.fillStyle = "rgba(255,150,40," + (0.3 + 0.12 * Math.sin(t * 30)) + ")"; c.beginPath(); c.ellipse(sx, sy, s * 2.6, s * 1.05, 0, 0, 7); c.fill();
+      for (let n = 0; n < 5; n++) spark(vx + (hash(t, n) - 0.5) * 1.1, vy - hash(t, n + 5) * 0.8, h + (hash(t, n + 2) - 0.5), ["#fff3a0", "#ffd23f", "#ff9b2f", "#ff5a1f"][Math.floor(hash(t, n + 9) * 4)], 0.75, 0.3, 0.3 + hash(t, n + 7) * 0.4);
+      const beat = 1 + 0.15 * Math.sin(t * 40);
+      billboard(props.fireball[Math.floor(t * 14) & 1], vx, vy, h - 1.5, 3.4 * beat, false, 0.45);
+      billboard(props.fireball[Math.floor(t * 14) & 1], vx, vy, h - 1, 2.4);
+    }
     else billboard(props.ball[Math.floor(t * 10) & 1], vx, vy, h - 0.4, 0.95);
   }
 
@@ -326,6 +353,131 @@ export function createView(cv, opt = {}) {
     c.globalAlpha = 1;
     for (let i = ghosts.length - 1; i >= 0; i--) { ghosts[i].alpha -= dt * 1.6; if (ghosts[i].alpha <= 0) ghosts.splice(i, 1); }
   }
+
+  // ---- Special moves: the whole screen joins in ----
+  // Streaks down (or up) both edges of the screen, for speed.
+  function streaks(col, dir, n = 26) {
+    for (let i = 0; i < n; i++) {
+      const len = 30 + hash(i, 1) * 80, x = Math.round(i & 1 ? LW - hash(i, 2) ** 1.6 * LW * 0.36 : hash(i, 2) ** 1.6 * LW * 0.36), run = hash(i, 3) * LH + t * (560 + hash(i, 4) * 560);
+      const y = dir > 0 ? (run % (LH + len)) - len : LH - (run % (LH + len));
+      c.globalAlpha = 0.35 + hash(i, 5) * 0.5; c.fillStyle = i % 3 ? col : "#ffffff"; c.fillRect(x, Math.round(y), 2 + (i % 3 === 0), Math.round(len));
+    }
+    c.globalAlpha = 1;
+  }
+  function glowEdges(rgb, a) {
+    const gr = c.createRadialGradient(LW / 2, LH / 2, Math.min(LW, LH) * 0.34, LW / 2, LH / 2, Math.max(LW, LH) * 0.72);
+    gr.addColorStop(0, "rgba(" + rgb + ",0)"); gr.addColorStop(1, "rgba(" + rgb + "," + a + ")");
+    c.fillStyle = gr; c.fillRect(0, 0, LW, LH);
+  }
+  function drama(g) {
+    const P = g.play, fx = P.fx;
+    if (g.mode !== "live" && !(g.mode === "call" && boost)) return;
+    const live = g.mode === "live", since = boost ? t - boost.at : 99;
+    // Fire Pass in the air: the edges of the screen glow.
+    if (live && P.phase === "air" && P.ball.fire) glowEdges("255,96,20", 0.42 + 0.1 * Math.sin(t * 22));
+    // Turbo and Flag Dash: speed lines. The field rushes past the way she is running.
+    if (live && P.carrier && P.phase === "run" && P.tRun < fx.turbo) { glowEdges("255,214,46", 0.34); streaks("#ffe27a", flip ? -1 : 1); }
+    if (live && fx.dasher && P.t < fx.dash) { glowEdges("60,200,255", 0.34); streaks("#8fe3ff", fx.dasher.human ? 1 : -1); }
+    // Freeze: the picture ices over and it snows.
+    if (live && fx.freeze > 0 && P.t >= fx.freezeFrom && P.t < fx.freeze && P.phase !== "run") {
+      c.fillStyle = "rgba(150,220,255,.2)"; c.fillRect(0, 0, LW, LH); glowEdges("225,246,255", 0.6);
+      for (let i = 0; i < 46; i++) { const x = (hash(i, 1) * LW + Math.sin(t * 2 + i) * 6) % LW, y = (hash(i, 2) * LH + t * (26 + hash(i, 3) * 50)) % LH, big = i % 5 === 0; c.fillStyle = "#ffffff"; c.fillRect(Math.round(x), Math.round(y), big ? 2 : 1, big ? 2 : 1); }
+      for (let i = 0; i < 9; i++) for (const side of [0, 1]) { const len = 8 + hash(i, side, 7) * 22, y = Math.round((i + 0.5) * (LH / 9) + hash(i, side) * 9); c.fillStyle = "rgba(255,255,255,.75)"; c.fillRect(side ? LW - Math.round(len) : 0, y, Math.round(len), 1); c.fillRect(side ? LW - Math.round(len * 0.5) : 0, y + 2, Math.round(len * 0.5), 1); }
+    }
+    // Pump Fake: a purple hush while the defense stands still.
+    if (live && P.t < fx.pump && P.phase === "pocket") glowEdges("140,96,255", 0.3);
+    // Eagle Eye: the lights go down on everyone but the receiver she will throw to.
+    if (boost && boost.id === "read" && boost.mine && since < 1.5 && fx.read >= 0 && P.off[fx.read]) {
+      const [sx, sy, s] = proj(...tv(P.off[fx.read])), k = Math.min(1, since * 6, (1.5 - since) * 4), r = s * 3.2;
+      c.fillStyle = "rgba(4,8,20," + 0.62 * k + ")";
+      c.beginPath(); c.rect(0, 0, LW, LH); c.ellipse(sx, sy - s * 1.4, r, r * 1.15, 0, 0, 7); c.fill("evenodd");
+      c.fillStyle = "rgba(255,226,122," + 0.16 * k + ")"; c.beginPath(); c.moveTo(sx - r * 0.25, 0); c.lineTo(sx + r * 0.25, 0); c.lineTo(sx + r, sy); c.lineTo(sx - r, sy); c.fill();
+    }
+    // Their Eagle Eye: a red warning while your pass is in the air.
+    if (live && fx.jump && P.phase === "air" && !flip) glowEdges("255,60,50", 0.3 + 0.12 * Math.sin(t * 18));
+  }
+
+  // The comic panel. The play stops for a moment (main.js sees `cutting`), the screen goes dark, a slanted
+  // strip in the move's colours snaps open with speed lines racing through it, the player who is doing it
+  // slides in close up, and the name of the move bangs onto a starburst.
+  const CUT = 1.3, INK = "#0c1122";
+  const THEME = {
+    fire: { bg: "#d9330d", hi: "#ff8a1f", lo: "#a81f08", burst: "#ffe45c", text: "#d9330d" },
+    pump: { bg: "#6a3fd0", hi: "#9a78f5", lo: "#4a2a9c", burst: "#ffe45c", text: "#5a2fc0" },
+    turbo: { bg: "#e8a400", hi: "#ffe27a", lo: "#b87400", burst: "#ffffff", text: "#d96a00" },
+    dash: { bg: "#0f9bd9", hi: "#6fd3ff", lo: "#0a6a9c", burst: "#ffffff", text: "#0b72b0" },
+    freeze: { bg: "#49b4e6", hi: "#d9f5ff", lo: "#2687bd", burst: "#ffffff", text: "#1b6fb0" },
+    read: { bg: "#17a05a", hi: "#62df9a", lo: "#0e6e3d", burst: "#ffe45c", text: "#0e7a42" },
+  };
+  // Fat comic lettering: the word in ink all round, then in colour on top.
+  function fat(str, x, y, sc, col) {
+    const o = Math.max(1, sc - 1);
+    A.pixText(c, str, x + o + 1, y + o + 2, sc, INK);
+    for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]) A.pixText(c, str, x + dx * o, y + dy * o, sc, INK);
+    A.pixText(c, str, x, y, sc, col);
+  }
+  function comic() {
+    if (!cut) return;
+    const u = t - cut.at;
+    if (u >= CUT || u < 0) { boost = { id: cut.id, mine: cut.mine, at: t }; cut = null; if (!calm) { shaking.until = t + 0.4; shaking.secs = 0.4; shaking.amp = 4; } return; }
+    const th = THEME[cut.id] || THEME.fire, dir = cut.mine ? 1 : -1, edge = cut.mine ? GOLD : "#ff4d43";
+    const open = Math.min(1, u / 0.1), shut = Math.max(0, (u - (CUT - 0.14)) / 0.14), k = (1 - (1 - open) ** 3) * (1 - shut);
+    c.fillStyle = "rgba(4,8,20," + 0.66 * Math.min(1, u / 0.08) * (1 - shut) + ")"; c.fillRect(0, 0, LW, LH);
+    const bh = Math.max(84, Math.min(140, Math.round(LH * 0.38))), cy = Math.round(LH * 0.4), ang = -dir * Math.atan2(LW * 0.1, LW), h = bh * k;
+    const yAt = (x, half) => cy + Math.tan(ang) * (x - CX) + half * (h / 2) / Math.cos(ang);
+    // The strip, with speed lines and printing dots, tipped a little.
+    c.save();
+    c.translate(CX, cy); c.rotate(ang);
+    c.beginPath(); c.rect(-LW, -h / 2, LW * 2, h); c.clip();
+    c.fillStyle = th.bg; c.fillRect(-LW, -h / 2, LW * 2, h);
+    for (let i = 0; i < 26; i++) {
+      const len = 30 + hash(i, 1) * 110, y = (hash(i, 2) - 0.5) * bh, run = hash(i, 3) * LW * 2 + u * (500 + hash(i, 4) * 900), x = dir > 0 ? (run % (LW * 2 + len)) - LW - len : LW - (run % (LW * 2 + len));
+      c.fillStyle = i % 3 === 0 ? th.lo : i % 3 === 1 ? th.hi : "rgba(255,255,255,.7)"; c.fillRect(Math.round(x), Math.round(y), Math.round(len), 1 + (i % 4 === 0) * 2 + (i % 5 === 0));
+    }
+    for (let gy = -bh / 2 + 3; gy < bh / 2; gy += 6) for (let n = 0; n < 9; n++) { const sz = 3 - Math.floor(n / 3), gx = -dir * (CX + 6 - n * 6) + ((Math.round(gy) / 6) & 1 ? 3 : 0); c.fillStyle = th.lo; c.fillRect(Math.round(gx), Math.round(gy), sz, sz); }
+    c.restore();
+    c.save();
+    c.translate(CX, cy); c.rotate(ang);
+    for (const s of [-1, 1]) { c.fillStyle = INK; c.fillRect(-LW, s * (h / 2) - 2, LW * 2, 4); c.fillStyle = edge; c.fillRect(-LW, s * (h / 2) + (s > 0 ? 2 : -5), LW * 2, 3); c.fillStyle = "#ffffff"; c.fillRect(-LW, s * (h / 2) - s * 3 - (s > 0 ? 0 : -1) - 1, LW * 2, 1); }
+    c.restore();
+    if (k < 0.6) { flashOver(u); return; }
+    // Her face, close up. It may stick out over the top of the strip, but not under it.
+    const face = A.portrait(cut.look), fs = Math.max(2, Math.round((bh * 1.08) / 48)), fw = 48 * fs;
+    const slide = Math.min(1, Math.max(0, (u - 0.06) / 0.16)), back = 1 - (1 - slide) ** 3, drift = (u - 0.2) * 5;
+    const fx0 = dir > 0 ? -fw + fw * 0.94 * back + drift : LW - fw * 0.94 * back - drift, fxc = fx0 + fw / 2, fy = yAt(fxc, 1) - fw + 2;
+    c.save();
+    c.beginPath(); c.moveTo(0, 0); c.lineTo(LW, 0); c.lineTo(LW, yAt(LW, 1) - 2); c.lineTo(0, yAt(0, 1) - 2); c.closePath(); c.clip();
+    if (dir > 0) c.drawImage(face, Math.round(fx0), Math.round(fy), fw, fw);
+    else { c.translate(Math.round(fx0) + fw, Math.round(fy)); c.scale(-1, 1); c.drawImage(face, 0, 0, fw, fw); }
+    c.restore();
+    // The starburst and the name of the move.
+    const words = cut.words, longest = Math.max(...words.map((w) => A.textWidth(w))), room = LW * 0.44;
+    const sc = Math.max(2, Math.min(4, Math.floor(room / longest), Math.floor((bh * 0.6) / (words.length * 9))));
+    const pop = Math.min(1, Math.max(0, (u - 0.16) / 0.12)), over = pop < 1 ? pop * 1.25 : 1 + 0.25 * Math.max(0, 1 - (u - 0.28) / 0.1);
+    const rx0 = Math.max(longest * sc * 0.66 + 6, LW * 0.2), bx = Math.round(dir > 0 ? LW - rx0 * 1.12 : rx0 * 1.12), by = Math.round(yAt(bx, 0)), rx = rx0 * over, ry = Math.max(words.length * 9 * sc * 0.85, bh * 0.4) * over;
+    if (pop > 0) {
+      const star = (dx, dy, fill, line) => {
+        c.beginPath();
+        for (let i = 0; i < 28; i++) { const a = (i / 28) * Math.PI * 2 + Math.sin(u * 3) * 0.05, r = i & 1 ? 0.74 + hash(i, 3) * 0.08 : 1 + hash(i, 5) * 0.22, px = bx + dx + Math.cos(a) * rx * r, py = by + dy + Math.sin(a) * ry * r; if (i) c.lineTo(px, py); else c.moveTo(px, py); }
+        c.closePath(); c.fillStyle = fill; c.fill(); if (line) { c.strokeStyle = INK; c.lineWidth = 2.5; c.lineJoin = "miter"; c.stroke(); }
+      };
+      star(4, 5, "rgba(12,17,34,.55)", false); star(0, 0, th.burst, true);
+    }
+    if (pop >= 1) {
+      const bump = u < 0.36 ? 1 : 0, s2 = sc + bump, lh = 9 * s2, jx = u < 0.5 ? Math.round((hash(Math.floor(u * 60)) - 0.5) * 3) : 0, jy = u < 0.5 ? Math.round((hash(Math.floor(u * 60), 2) - 0.5) * 3) : 0;
+      words.forEach((w, i) => fat(w, bx + jx, Math.round(by - (words.length * lh) / 2 + i * lh + s2) + jy, s2, th.text));
+      // The move's own picture, pinned to the corner of the burst.
+      const ic = A.iconCanvas(cut.id), is = sc >= 3 ? 3 : 2;
+      c.drawImage(ic, Math.round(bx + dir * rx * 0.74 - (14 * is) / 2), Math.round(by - ry * 0.92 - (14 * is) / 2 + Math.sin(u * 14) * 2), 14 * is, 14 * is);
+      // Who is doing it.
+      const tx = Math.round(Math.max(34, Math.min(LW - 34, fxc))), ty = Math.round(yAt(tx, 1) - 20);
+      tagBox(cut.name, tx, ty, cut.mine ? GOLD : "#ff4d43", cut.mine ? NAVY : "#ffffff");
+      // A few glints.
+      for (let i = 0; i < 7; i++) { const on = Math.sin(u * 16 + i * 1.9) > 0.2; if (!on) continue; const a = hash(i, 11) * 6.3, gx = Math.round(bx + Math.cos(a) * rx * 1.18), gy = Math.round(by + Math.sin(a) * ry * 1.25); c.fillStyle = "#ffffff"; c.fillRect(gx - 3, gy, 7, 1); c.fillRect(gx, gy - 3, 1, 7); c.fillRect(gx - 1, gy - 1, 3, 3); }
+    }
+    flashOver(u);
+  }
+  function flashOver(u) { if (!calm && u < 0.1) { c.fillStyle = "rgba(255,255,255," + 0.9 * (1 - u / 0.1) + ")"; c.fillRect(0, 0, LW, LH); } }
 
   // ---- Words over the picture ----
   function tagBox(str, x, y, col, ink = NAVY) {
@@ -392,18 +544,36 @@ export function createView(cv, opt = {}) {
     const g = S.g; t = now;
     flip = g.poss === "them";
     const want = camTarget(g);
+    if (pad !== padWant) { pad = snapCam || Math.abs(padWant - pad) < 0.5 ? padWant : pad + (padWant - pad) * Math.min(1, (dt || 0.016) * 7); place(); }
     if (snapCam) { cam.x = want.x; cam.y = want.y; parts.length = 0; ghosts.length = 0; }
     else { const k = Math.min(1, dt * (g.mode === "call" ? 4 : 6)); cam.x += (want.x - cam.x) * k; cam.y += (want.y - cam.y) * k; }
     c.setTransform(K, 0, 0, K, 0, 0);
     c.imageSmoothingEnabled = false;
-    backdrop(); stands(g.mode === "live"); field(g); routes(g); players(g, S); effects(dt); labels(g, S);
+    // A hard landing shakes the whole picture for a moment.
+    ox = oy = 0;
+    if (t < shaking.until) {
+      const a = (shaking.amp * (shaking.until - t)) / shaking.secs;
+      ox = Math.round((hash(Math.floor(t * 60), 1) - 0.5) * 2 * a); oy = Math.round((hash(Math.floor(t * 60), 2) - 0.5) * 2 * a);
+      c.fillStyle = "#0a2412"; c.fillRect(0, 0, LW, LH);
+      c.setTransform(K, 0, 0, K, ox * K, oy * K);
+    }
+    if (boost && t - boost.at > 3) boost = null;
+    backdrop(); stands(g.mode === "live"); field(g); routes(g); players(g, S); effects(dt);
+    c.setTransform(K, 0, 0, K, 0, 0);
+    drama(g); labels(g, S); comic();
   }
 
   return {
     resize, draw, ground, nearestOnScreen, burst, party,
     banner(text, sub = "", col = "#ffffff", secs = 1.4) { banner = { text, sub, col, at: t, until: t + secs }; },
     callOut(text, col = GOLD, secs = 1) { call = { text, col, at: t, until: t + secs }; },
-    clear() { banner = null; call = null; },
+    clear() { banner = null; call = null; boost = null; },
+    // Start the comic panel for a special move: { id, mine, look, name, title }. It runs for CUT seconds.
+    cutIn(o) { cut = { ...o, name: String(o.name || "").toUpperCase(), words: (String(o.title || "").toUpperCase() + "!").split(" "), at: t }; call = null; },
+    get cutting() { return !!cut; },
+    // How much of the bottom of the field is under the buttons, in page pixels.
+    setPad(px) { padWant = Math.max(0, px || 0); },
+    shake(secs = 0.35, amp = 3) { if (calm) return; shaking.until = t + secs; shaking.secs = secs; shaking.amp = amp; },
     cheer(secs = 2.5) { cheer = t + secs; },
     get size() { return { LW, LH, K }; },
   };

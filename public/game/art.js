@@ -287,3 +287,63 @@ export function props() {
   };
   return things;
 }
+
+// ---- A close-up of a player's face, for the comic panel when a special move goes off ----
+export function portrait(look) {
+  const key = ["face", look.team, look.skin, look.hair, look.style].join("|");
+  let cv = cache.get(key);
+  if (cv) return cv;
+  cv = canvas(48, 48);
+  const x = cv.getContext("2d"), R = (px, py, w, h, col) => { x.fillStyle = col; x.fillRect(Math.round(px), Math.round(py), w, h); };
+  const C = colours(look), st = STYLES[look.style % STYLES.length];
+  const oval = (cx, cy, rx, ry, y0, y1, col) => { for (let y = y0; y <= y1; y++) { const d = (y - cy) / ry, w = Math.round(rx * Math.sqrt(Math.max(0, 1 - d * d))); if (w) R(cx - w, y, w * 2, 1, col); } };
+  // Hair that hangs behind the head.
+  if (st === "long") { R(8, 12, 32, 34, C.hair); R(36, 14, 4, 32, C.hairD); }
+  if (st === "bob") { R(8, 12, 32, 22, C.hair); R(36, 14, 4, 20, C.hairD); }
+  if (st === "ponytail") { R(35, 7, 8, 6, C.hair); R(38, 11, 8, 20, C.hair); R(43, 13, 3, 16, C.hairD); }
+  if (st === "braid") { R(35, 20, 6, 24, C.hair); for (let y = 22; y < 44; y += 5) R(35, y, 6, 2, C.hairD); }
+  if (st === "bun") { R(18, 0, 12, 8, C.hair); R(26, 2, 3, 5, C.hairD); }
+  if (st === "puffs") for (const px of [1, 35]) { R(px, 2, 12, 12, C.hair); R(px + 1, 1, 10, 1, C.hair); R(px + 8, 5, 3, 7, C.hairD); }
+  // Shoulders, collar, neck.
+  R(6, 41, 36, 7, C.jersey); R(10, 39, 28, 2, C.jersey); R(34, 42, 8, 6, C.jerseyD);
+  R(18, 39, 12, 2, C.trim); R(21, 41, 6, 1, C.trim);
+  R(20, 33, 8, 7, C.skinD);
+  // Face.
+  oval(24, 21, 12, 14.5, 7, 35, C.skin);
+  for (let y = 14; y <= 33; y++) { const d = (y - 21) / 14.5, w = Math.round(12 * Math.sqrt(Math.max(0, 1 - d * d))); R(24 + w - 2, y, 2, 1, C.skinD); }
+  R(11, 19, 2, 5, C.skin); R(35, 19, 2, 5, C.skinD);
+  // Hair on top, with a fringe.
+  oval(24, 14, 13.5, 10, 4, 13, C.hair);
+  R(11, 13, 4, 6, C.hair); R(33, 13, 4, 6, C.hairD); R(15, 13, 6, 2, C.hair); R(29, 13, 4, 2, C.hair);
+  R(17, 6, 9, 1, C.hairL); R(14, 8, 3, 1, C.hairL);
+  if (st === "ponytail" || st === "puffs") R(11, 11, 26, 2, C.trim);
+  if (st === "bob" || st === "long") { R(9, 13, 4, st === "bob" ? 19 : 31, C.hair); R(35, 13, 4, st === "bob" ? 19 : 31, C.hairD); }
+  // Brows set low, eyes wide, mouth open: she means it.
+  R(14, 16, 3, 2, C.hairD); R(17, 17, 4, 2, C.hairD); R(31, 16, 3, 2, C.hairD); R(27, 17, 4, 2, C.hairD);
+  for (const ex of [15, 27]) { R(ex, 20, 6, 5, "#ffffff"); R(ex + 2, 20, 3, 5, "#2a1a12"); R(ex + 2, 20, 1, 2, "#ffffff"); R(ex, 19, 6, 1, "#1a1a22"); }
+  R(23, 26, 2, 2, C.skinD);
+  R(20, 29, 8, 4, "#7a1d1d"); R(20, 29, 8, 1, "#ffffff"); R(22, 32, 4, 1, "#d9605a");
+  cache.set(key, outline(cv));
+  return cv;
+}
+
+// ---- Small pictures for the special move buttons ----
+const ICONS = {
+  fire: [".....r......", "....rr......", "....ror..r..", "...rooor.rr.", "..rooyoorro.", "..royyyooor.", ".rooywyyoor.", ".royywwyyor.", ".royywwyyor.", "..royyyyor..", "...rooyor...", "....rrrr...."],
+  pump: ["........ggg.", ".......g..g.", "..bbbb....g.", ".bbbbbb..g..", "bbwbbwbb.g..", "bbwwwwbb....", "bbwbbwbb.g..", ".bbbbbb.....", "..bbbb......", "............", "............", "............"],
+  turbo: [".......yyy..", "......yyy...", ".....yyy....", "....yyy.....", "...yyyyyyy..", "..yyyyyyy...", ".....yyy....", "....yyy.....", "...yyy......", "..yyo.......", "..yo........", "..o........."],
+  dash: ["............", "ww....rrrrrr", "......rrrrrr", "www...rrrrrr", "......rrrrrr", "ww....rrrr..", "......rr....", "www...k.....", "......k.....", "ww....k.....", "......k.....", "............"],
+  freeze: [".....ww.....", "..w..ww..w..", "...w.ww.w...", "....wwww....", ".w...ww...w.", "wwwwwwwwwwww", "wwwwwwwwwwww", ".w...ww...w.", "....wwww....", "...w.ww.w...", "..w..ww..w..", ".....ww....."],
+  read: ["............", "............", "...wwwwww...", "..wwggggww..", ".wwggkkggww.", "wwwggkkggwww", "wwwggkkggwww", ".wwggkkggww.", "..wwggggww..", "...wwwwww...", "............", "............"],
+};
+const ICON_PAL = { r: "#e2390f", o: "#ff7a1a", y: "#ffd23f", w: "#ffffff", b: "#8a5526", g: "#f2c81e", k: "#1a1a22" };
+const iconCvs = {}, iconUrls = {};
+// The picture as a small canvas (14 by 14), to draw on the field.
+export function iconCanvas(id) {
+  if (iconCvs[id]) return iconCvs[id];
+  const rows = ICONS[id] || ICONS.fire, cv = canvas(14, 14), x = cv.getContext("2d");
+  rows.forEach((row, y) => [...row].forEach((ch, px) => { if (ch !== ".") { x.fillStyle = id === "read" && ch === "g" ? "#1fbf6b" : ICON_PAL[ch]; x.fillRect(px + 1, y + 1, 1, 1); } }));
+  return (iconCvs[id] = outline(cv));
+}
+// The same picture as a data address, to put in an <img> on a button.
+export const icon = (id) => iconUrls[id] || (iconUrls[id] = iconCanvas(id).toDataURL());
