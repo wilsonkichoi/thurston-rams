@@ -27,6 +27,7 @@ export function memoryBucket() {
 const TYPES = { html: "text/html", js: "text/javascript", webp: "image/webp" };
 export const assets = { async fetch(request) {
   let p = new URL(request.url).pathname; if (p === "/") p = "/index.html";
+  if (!/\.[a-z0-9]+$/.test(p)) p += ".html"; // like Cloudflare: /play serves play.html
   try { return new Response(await readFile(new URL("../public" + p, import.meta.url)), { headers: { "content-type": TYPES[p.split(".").pop()] || "application/octet-stream" } }); }
   catch { return new Response("Not found", { status: 404 }); }
 } };
@@ -137,6 +138,10 @@ export async function fakeCognito() {
   };
   return state;
 }
+
+// One pretend Cognito for the whole run: it takes over fetch, so two of them would fight.
+let shared;
+export const sharedCognito = () => (shared ||= fakeCognito());
 
 // Call the pretend Cognito directly, the way a stranger who knows the public client id could.
 export const direct = async (action, body) => {

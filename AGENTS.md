@@ -9,7 +9,7 @@ More detail lives in [README.md](README.md) (file map), [DEPLOY.md](DEPLOY.md) (
 The team site for the Thurston Rams, a girls 6th to 8th grade flag football team. The owner is the coach. The audience is middle school players and their families, so the look is grown-up, not babyish.
 
 - **Public:** home, schedule (practices and game days), and questions to the team helper (chatbot).
-- **Invited people only:** Squad (roster and player pages), Photos, and changing the helper's team notes. Everyone invited has a type: **Parent**, **Player** or **Guest** (coaches are their own list). A parent or a player may invite guests, for example grandparents. A guest may look at the Squad and Photos and nothing else: no uploads, no page edits, no team notes. A player may also edit her own page.
+- **Invited people only:** Squad (roster and player pages), Photos, the flag football game with its leaderboard, and changing the helper's team notes. Everyone invited has a type: **Parent**, **Player** or **Guest** (coaches are their own list). A parent or a player may invite guests, for example grandparents. A guest may look at the Squad and Photos and nothing else: no uploads, no page edits, no team notes. A guest can play the game, but a guest's results are not saved. A player may also edit her own page.
 - **Coach only:** the Roster editor, the Invite list, the coach list, jersey numbers, who may edit which player page, deleting any photo.
 
 Live at `https://thurston-rams.42init.workers.dev`.
@@ -45,19 +45,24 @@ Live at `https://thurston-rams.42init.workers.dev`.
 | `src/rules.js` | Digest of the league's NFL FLAG rules, fed to the chatbot |
 | `public/index.html`, `public/app.js` | The page and its script. No inline scripts (CSP forbids them) |
 | `public/schedule.js` | Practices and game days. Shared by the page and the chatbot |
+| `public/play.html`, `public/play.js` | The game's page and its doorway script. Public, and holds nothing about the team: it only checks who is signed in |
+| `public/game/engine.js` | The game: rules, downs, routes, coverage and the play simulation. No page code, so the tests run it |
+| `public/game/main.js` | The game's screen: pixel field, taps, results, leaderboard. Everything under `public/game/` is only sent to signed-in members |
+| `src/game.js` | The game's leaderboard |
 | `aws/cognito.yaml` | Cognito user pool and app client |
 | `wrangler.jsonc` | Worker config, bindings and the non-secret vars |
-| `test/site.test.mjs`, `test/helpers.mjs` | Tests with in-memory fakes for R2, Cognito and Workers AI |
+| `test/site.test.mjs`, `test/game.test.mjs`, `test/helpers.mjs` | Tests with in-memory fakes for R2, Cognito and Workers AI. `site.test.mjs` imports `game.test.mjs`, so the one command (and CI) runs both |
 | `docs/` | Architecture write-up and the animated diagram source. Before changing the diagram, read `docs/DIAGRAM.md`. Update the diagram only when the owner asks |
 
 ## Routes
 
-- `GET` static files: public.
+- `GET` static files: public, except everything under `/game/`, which is for members (401 or 403 otherwise).
 - `POST /auth/start`, `POST /auth/verify`, `POST /auth/logout`: sign-in flow.
 - `GET /api/me`: public; says whether the visitor is signed in, a member, an admin.
 - `POST /api/chat`: public; rate limited.
 - `/api/kb`: members; read and change team notes.
 - `/api/players`, `/api/photos`, `/photos/*`: members.
+- `/api/game`: members; the game's leaderboard. `GET` reads it. `POST` adds one finished game (`{ us, them, comp, att, yds, td, int, pulls, sacks, picks }`) to the sender's totals: not for guests, checked for values a real game can produce, and at most one a minute per person.
 - `/api/members`: admin; read the invite list and coach list (`GET`), or save the whole list at once (`PUT` with `people: [{ email, type, players }]` and `seen: [emails]`). `type` is `coach`, `parent`, `player` or `guest`; `players` are the player pages that person may edit (ignored for a guest); `seen` is the list as the coach's page loaded it, so a guest a parent added in the meantime is not dropped by the save.
 - `/api/guests`: parents, players and coaches; that person's own guests. `GET` lists them, `POST { email }` adds one, `DELETE { email }` removes one. At most 8 per person. Changes take effect at once.
 - `PUT /api/roster`: admin; replace the roster. Removing a player deletes that player's bio and photo. A player's email, if given, is put on the invite list and made an editor of that player's own page.
@@ -76,6 +81,7 @@ Everything that changes at runtime is in the R2 bucket `rams-photos`, not in git
 | `kb/log.json` | Log of who changed which note |
 | `players/<id>.json`, `players/<id>.<ext>` | Player bio, nickname, jersey number, editors, one photo |
 | `album/<time>-<id>.<ext>` | Shared photo album |
+| `game/scores.json` | The game's leaderboard: running totals per sign-in address (games, wins, losses, ties, points for and against, passing and defense numbers). No names |
 
 Coaches are the addresses in `access/admins.json`. They are always treated as invited, and a coach cannot remove themselves, so the list never empties through the site. `ADMIN_EMAILS` is an optional Worker secret (comma separated addresses, set in the Cloudflare dashboard, never in `wrangler.jsonc`) whose addresses also count as coaches. It is the way back in if the stored list is ever lost. Cognito holds only the accounts (email addresses), nothing else.
 
@@ -102,12 +108,28 @@ A valid Cognito account is not enough to see anything. The Worker also checks th
 
 `POST /api/chat` builds a system prompt from today's date in Pacific time, `public/schedule.js`, `src/rules.js` and the team notes, then calls Workers AI. When a signed-in member tells it something to remember, change or forget, the model answers with a `[[SAVE: ...]]`, `[[REPLACE n: ...]]` or `[[DELETE n]]` marker. The Worker turns that into a proposal, the page shows a confirm card, and only the member's confirmation (`POST /api/kb`) writes to R2. Visitors who are not members can ask but cannot change anything.
 
+## How the game works
+
+"Rams Drive" at `/play` teaches how the league plays flag football and how to choose a route. The owner asked for all of this, so keep it when changing the game:
+
+- **The league's own field and rules, not adult ones** (NFL FLAG 5 on 5, girls 6th to 8th grade; `src/rules.js` has the digest): 30 by 70 yards with two 10-yard end zones, start on your own 5, four downs to cross midfield and then three plays to score, no-run zones, rusher 7 yards back, 7 seconds to throw, touchdown 6, extra point 1 from the 5 or 2 from the 10, safety 2. The numbers are in `FIELD` and `RULES` in `engine.js` and a test pins them.
+- **The field runs up and down the screen**, with the player's own team at the bottom looking up the field, on offense and on defense, the way she stands on a real field.
+- **A whole game:** three drives a side against the "Visitors" (the computer). On offense the player is the quarterback: she picks each receiver's route, snaps, throws, and steers the runner. On defense she is the safety or the rusher and runs to her finger to break up the pass or pull the flag.
+- **The players are the team's roster**, fetched from `/api/players` after sign-in. Five are on the field, the signed-in player (or whoever is picked) always, the rest in a new order each drive. No names are in the code. **Nobody is rated:** everyone on a team moves at the same speed, in line with the site's no-stats rule for players.
+- **Reading the defense is the lesson.** Each defender is up close or backed off, and inside, outside or straight across from her receiver. Backed off means throw short; up close means run past her or cut away from her side. `goodRoutes()` says which routes beat a look, the route picker shows it as "Coach's pick" while Tips are on, and a test checks that the simulation agrees with every piece of that advice. If you change speeds, routes or coverage, run that test.
+- **Special moves** are the video-game part (owner's idea, his own designs, not copied from any game): Fire Pass, Pump Fake and Turbo on offense; Flag Dash, Freeze and Eagle Eye on defense. Each team has each once a game.
+- **Leaderboard:** most wins, then points difference, then completion rate. The board's names are made on every read from the roster and the invite list (a player by her roster address, "Coach", "<player>'s family" for someone who may edit a player page, otherwise "Rams family"), so nothing personal is stored with the scores and nobody types a name.
+- The game runs in the browser, so a result is what the browser sends. The Worker checks it is possible and rate limits it. That is enough for a team's own board, and it is not cheat-proof.
+- Look: pixel art drawn in code (no image files), the site's blue and gold, grown-up. Home team dark jerseys, Visitors light, as the league's rules say.
+
+To try it without Cloudflare or AWS: a small `node:http` server that hands each request to the Worker's `fetch()` with `makeEnv()` and `fakeCognito()` from `test/helpers.mjs`, then sign in with the fake's last sent code.
+
 ## Build, test, deploy
 
 There is no build step.
 
 ```sh
-node --test test/site.test.mjs          # all tests, no network needed
+node --test test/site.test.mjs          # all tests (site and game), no network needed
 npx wrangler@4.176.0 deploy --dry-run   # checks config and bindings
 cfn-lint aws/cognito.yaml               # if you change the template
 ```
@@ -157,4 +179,5 @@ AI tools working on this repo have had no AWS or Cloudflare credentials, and tha
 - Returning sign-in resets the throwaway password. Whether that ends the same person's sessions on other devices has not been confirmed either way.
 - Anyone who knows the client id can call Cognito's sign-up directly. They cannot get into the site (invite list, holds), but they can create junk accounts and use up the built-in sender's daily emails, which would stop sign-in codes for the day. The cure, if it ever happens, is an app client with a secret (kept as a Worker secret) or AWS WAF on the user pool.
 - Checked against the real pool on 2026-12-19: for a half signed-up account, `ForgotPassword` answers `InvalidParameterException` (that is how `/auth/start` recognises one), and `InitiateAuth` with no challenge named answers `SELECT_CHALLENGE` whatever the account's state, so it cannot be used to tell. The owner then ran the whole unfinished-account sign-in by hand on the live site (fresh code, second code, signed in), and a normal returning sign-in and an uninvited address, all as expected. Not checked on the real service: that a session begun with a stranger's password is refused after the hold opens (covered by the tests against the fake).
+- The game has been played end to end in a phone-sized browser against the fakes, not yet by the owner or a player on a real phone. Its difficulty is tuned with simulated players (see the whole-game test), so expect to adjust speeds in `engine.js` after real play.
 - Schedule changes are edits to `public/schedule.js` and a deploy. There is no admin screen for the schedule.

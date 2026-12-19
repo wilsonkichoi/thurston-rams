@@ -112,6 +112,10 @@ nav .links a:hover,nav .links a:focus-visible{background:#ffffff1f;outline:none}
 .back .hint{margin-top:auto;font-size:13px;color:#5b4a00}
 @media(prefers-reduced-motion:reduce){.front svg{transition:none}html{scroll-behavior:auto}}
 
+.play-teaser{margin-top:28px;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between;border:2px solid #ffffff30;border-radius:16px;padding:18px 22px}
+.play-teaser h3{font-size:30px;font-weight:800;color:var(--gold)}
+.play-teaser p{margin:4px 0 0;color:#c6d3ea;max-width:52ch}
+
 /* player profile */
 .profile[hidden],.main[hidden]{display:none}
 [hidden]{display:none!important}
@@ -313,7 +317,7 @@ footer p{margin:0;flex:1 1 260px}
   <div class="wrap">
     <a class="brand" href="#home" aria-label="Rams home"><img src="rams.webp" alt=""><b>Rams</b></a>
     <div class="links">
-      <a href="#home">Home</a><a href="#players">Squad</a><a href="#schedule">Schedule</a><a href="#photos">Photos</a><a href="#guests" id="nav-guests" hidden>Guests</a><a href="#admin" id="nav-coach" hidden>Coach</a>
+      <a href="#home">Home</a><a href="#players">Squad</a><a href="#schedule">Schedule</a><a href="#photos">Photos</a><a href="/play" id="nav-play" hidden>Play</a><a href="#guests" id="nav-guests" hidden>Guests</a><a href="#admin" id="nav-coach" hidden>Coach</a>
     </div>
     <span class="account" id="account"></span>
   </div>
@@ -337,6 +341,10 @@ footer p{margin:0;flex:1 1 260px}
     <h2>The squad</h2>
     <p class="intro" id="squad-intro" hidden>Tap a player to see her page.</p>
     <div id="squad"></div>
+    <div class="play-teaser" id="play-teaser" hidden>
+      <div><h3>Rams Drive</h3><p>Our flag football game. Call the routes, read the defense, pull the flag, and get on the leaderboard.</p></div>
+      <a class="btn solid" href="/play">Play</a>
+    </div>
   </div>
 </section>
 

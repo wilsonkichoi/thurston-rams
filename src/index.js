@@ -16,6 +16,7 @@
 //   access/admins.json        coaches
 //   team/roster.json          the roster (src/team.js); a player's email is only sent to coaches
 //   kb/notes.json             the team helper's notes
+//   game/scores.json          the game's leaderboard (src/game.js)
 // Coaches (admins) can do everything. A player's "editors" can change that player's
 // nickname, bio and photo. Admins set who the editors are. A guest is never an editor.
 
@@ -23,6 +24,7 @@ import { getSession, handleAuth, cognitoConfig } from "./auth.js";
 import { roleOf, readMembers, updateMembers, setPeople, membersView, cleanEmail, adminList, syncPlayerEmails, typeOf, listGuests, addGuest, removeGuest, MAX_GUESTS } from "./members.js";
 import { handleChat, handleKb } from "./chat.js";
 import { readRoster, saveRoster, dropRosterEmails } from "./team.js";
+import { handleGame } from "./game.js";
 
 const MAX_IMAGE = 10 * 1024 * 1024;
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -71,9 +73,16 @@ async function handle(request, env, url, user) {
     // Public pages, script and logo. Nothing private lives in ./public.
     if (!path.startsWith("/api/") && !path.startsWith("/photos/")) {
       if (method !== "GET" && method !== "HEAD") return new Response("Method not allowed", { status: 405 });
+      // The game itself (public/game/) is for signed-in team members, like the Squad. The page that
+      // opens it (play.html) is public and only says "sign in".
+      const gated = isGamePath(path);
+      if (gated) {
+        if (!user) return new Response("Please sign in", { status: 401, headers: { "cache-control": "no-store" } });
+        if (!(await roleOf(env, user.email)).member) return new Response("This email isn't on the team's invite list", { status: 403, headers: { "cache-control": "no-store" } });
+      }
       const res = await env.ASSETS.fetch(request);
       const out = new Response(res.body, res);
-      out.headers.set("cache-control", "no-cache");
+      out.headers.set("cache-control", gated ? "private, no-cache" : "no-cache");
       return out;
     }
 
@@ -103,6 +112,12 @@ async function handle(request, env, url, user) {
     if (path === "/api/kb") {
       if (guest && method !== "GET") return forbidden();
       return handleKb(request, env, { email, admin: isAdmin });
+    }
+
+    // The game's leaderboard. Everyone invited can read it; a guest's results are not saved.
+    if (path === "/api/game") {
+      if (!env.PHOTOS) return new Response("Storage isn't set up yet", { status: 503 });
+      return handleGame(request, env, { email, guest, infoOf: (id) => readInfo(env, id) });
     }
 
     // A parent's or a player's own guests (a coach can use it too). { email } to add or remove one.
@@ -231,7 +246,8 @@ async function handle(request, env, url, user) {
           })
         );
         // A player's email address is for coaches only.
-        const roster = (await readRoster(env)).map(({ email: playerEmail, ...p }) => (isAdmin && playerEmail ? { ...p, email: playerEmail } : p));
+        // "you" marks the signed-in player's own entry (the game starts her as quarterback).
+        const roster = (await readRoster(env)).map(({ email: playerEmail, ...p }) => ({ ...p, ...(isAdmin && playerEmail ? { email: playerEmail } : {}), ...(playerEmail && playerEmail === email ? { you: true } : {}) }));
         return Response.json({ admin: isAdmin, email, roster, players: out }, noStore);
       }
 
@@ -367,6 +383,13 @@ function looksLike(b, type) {
   if (type === "image/png") return at([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   if (type === "image/webp") return at([0x52, 0x49, 0x46, 0x46]) && at([0x57, 0x45, 0x42, 0x50], 8);
   return false;
+}
+
+// Anything under /game/, however the address is spelled or encoded.
+function isGamePath(path) {
+  let p = path;
+  try { p = decodeURIComponent(path); } catch { return true; }
+  return /(^|[\/\\])game[\/\\]/i.test(p);
 }
 
 const notFound = () => new Response("Not found", { status: 404 });
