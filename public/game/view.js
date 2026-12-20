@@ -65,10 +65,10 @@ export function createView(cv, opt = {}) {
     const r = cv.getBoundingClientRect(), [sx, sy] = proj(...tv(p));
     return { x: r.left + (sx / LW) * r.width, y: r.top + (sy / LH) * r.height };
   }
-  // The receiver whose picture is closest to a tap, however far away the tap is.
-  function nearestOnScreen(clientX, clientY, list) {
+  // Whose picture is closest to a tap? Nobody, if the closest is further away than `max` (in page pixels).
+  function nearestOnScreen(clientX, clientY, list, max = Infinity) {
     const r = cv.getBoundingClientRect(), sx = ((clientX - r.left) / r.width) * LW, sy = ((clientY - r.top) / r.height) * LH;
-    let best = null, d = 1e9;
+    let best = null, d = (max * LW) / r.width;
     for (const o of list) { const [x, y, s] = proj(...tv(o)); const dd = Math.hypot(x - sx, y - s * TALL * 0.5 - sy); if (dd < d) { d = dd; best = o; } }
     return best;
   }
@@ -219,6 +219,14 @@ export function createView(cv, opt = {}) {
       c.fillStyle = COLOR[o.role]; c.beginPath(); c.arc(e[0], e[1], 3, 0, 7); c.fill();
       c.globalAlpha = 1;
     }
+    // Your target: a dotted gold line from your quarterback to her, before the snap.
+    const tgt = g.mode === "call" && g.target ? P.off.find((o) => o.role === g.target) : null;
+    if (tgt) {
+      const [ax, ay] = proj(...tv(P.off[0])), [bx, by] = proj(...tv(tgt));
+      c.setLineDash([2, 5]); c.lineDashOffset = -t * 14; c.strokeStyle = GOLD; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
+      c.setLineDash([]); c.lineDashOffset = 0;
+    }
   }
 
   // ---- Players ----
@@ -280,6 +288,11 @@ export function createView(cv, opt = {}) {
       const p = e.p, st = stance(g, p, e.offense, e.mine), you = (us && p.role === "QB") || p.human;
       // A ring on the grass: gold for the player you control, her own colour for each receiver.
       const ring = you ? GOLD : us && e.offense ? COLOR[p.role] : "";
+      // Your target stands on a second, bigger gold ring that pulses.
+      if (us && e.offense && p.role === g.target && (g.mode === "call" || P.phase === "pocket")) {
+        const k = 1.75 + 0.2 * Math.sin(t * 6);
+        c.fillStyle = "rgba(242,200,30,.3)"; c.strokeStyle = GOLD; c.lineWidth = 2.5; c.beginPath(); c.ellipse(sx, sy, s * k, s * 0.4 * k, 0, 0, 7); c.fill(); c.stroke();
+      }
       if (ring) {
         const pulse = us && live && P.phase === "pocket" && !you ? 1 + 0.18 * Math.sin(t * 7) : 1;
         c.strokeStyle = ring; c.lineWidth = you ? 2 : 1.6; c.beginPath(); c.ellipse(sx, sy, s * 1.25 * pulse, s * 0.5 * pulse, 0, 0, 7); c.stroke();
@@ -289,8 +302,9 @@ export function createView(cv, opt = {}) {
       const dashing = live && p === fx.dasher && P.t < fx.dash, turbo = live && p === P.carrier && P.tRun < fx.turbo;
       if ((dashing || turbo) && (!ghosts.length || t - ghosts[ghosts.length - 1].at > 0.045)) ghosts.push({ img, x: e.x, y: e.y, mirror: st.mirror, at: t, alpha: 0.5 });
       if (turbo || dashing) { c.fillStyle = (turbo ? "rgba(255,214,46," : "rgba(90,210,255,") + (0.4 + 0.15 * Math.sin(t * 30)) + ")"; c.beginPath(); c.ellipse(sx, sy, s * 2.1, s * 0.85, 0, 0, 7); c.fill(); }
-      // Team boost: every one of your players glows green and throws sparks. Your own taps light up your player.
-      const boosted = live && e.mine && g.boost.left > 0, pep = live && you && g.boost.pep > 0.05;
+      // Team boost: every one of your players glows green and throws sparks. Your taps light up whoever they are speeding up.
+      const mine = us ? (P.phase === "run" ? p === P.carrier : e.offense) : p.human; // who your taps are speeding up right now
+      const boosted = live && e.mine && g.boost.left > 0, pep = live && mine && g.boost.pep > 0.05;
       if (boosted || pep) { c.fillStyle = "rgba(141,255,106," + (boosted ? 0.34 + 0.12 * Math.sin(t * 24 + (p.i || 0)) : 0.3 * g.boost.pep) + ")"; c.beginPath(); c.ellipse(sx, sy, s * 1.8, s * 0.72, 0, 0, 7); c.fill(); }
       if (boosted && hash(Math.floor(t * 60), p.i || 0, e.offense ? 1 : 2) < 0.35) spark(e.x + (hash(t, 5) - 0.5) * 1.2, e.y, 0.4 + hash(t, 6) * 1.8, hash(t, 7) < 0.5 ? LIME : "#ffffff", 0.45, 1.2, 0.3);
       if (turbo) for (let n = 0; n < 2; n++) spark(e.x + (hash(t, n) - 0.5) * 1.4, e.y - 0.4, 0.3 + hash(t, n + 4) * 1.6, n ? "#ffffff" : GOLD, 0.55, 0.4, 0.34);
@@ -347,7 +361,7 @@ export function createView(cv, opt = {}) {
   // ---- Sparks and confetti ----
   function spark(x, y, z, col, life = 0.5, rise = 0.6, size = 0.28) { if (parts.length < 400) parts.push({ x, y, z, vx: (Math.random() - 0.5) * 1.6, vy: (Math.random() - 0.5) * 1.6, vz: rise + Math.random(), col, life, max: life, size }); }
   // A burst at a spot on the field (engine coordinates): "catch", "flag", "ice", "fire", "boom", and "pep"
-  // (a few green sparks for a tap on the Boost button).
+  // (a few green sparks off your own player for every boost tap).
   function burst(kind, p, col) {
     if (!p) return;
     const [x, y] = tv(p), n = kind === "boom" ? 26 : kind === "pep" ? 5 : 12, cols = { catch: ["#ffffff", GOLD], flag: [col || "#ff4d43", "#ffffff"], ice: ["#dff5ff", "#9bdcff"], fire: ["#ff9b2f", "#ffd23f", "#ff5a1f"], boom: [GOLD, "#ffffff", "#7db4ff"], pep: [LIME, "#ffffff", "#d9ff7a"] }[kind] || ["#ffffff"];
@@ -512,7 +526,7 @@ export function createView(cv, opt = {}) {
     c.fillStyle = GOLD; STAR.forEach((row, j) => { for (let i = 0; i < 7; i++) if (row[i] === "1") c.fillRect(x + i, y + j, 1, 1); });
   }
   function labels(g, S) {
-    const P = g.play, us = g.poss === "us", live = g.mode === "live", on = (sy) => sy > 14 && sy < LH - 6, DIM = "rgba(8,22,51,.75)";
+    const P = g.play, us = g.poss === "us", on = (sy) => sy > 14 && sy < LH - 6, DIM = "rgba(8,22,51,.75)";
     const at = (p) => { const [sx, sy, s] = proj(...tv(p)); return [sx, sy, sy - s * TALL, s]; };
     // Names of the lines, in small print at the edge of the field, when they matter to this play.
     if (g.mode === "call" && S.tips) {
@@ -526,10 +540,18 @@ export function createView(cv, opt = {}) {
         const [sx, sy, head, s] = at(o), who = g.lineup[o.i], col = o.role === "QB" ? GOLD : COLOR[o.role];
         if (!on(sy)) return;
         // Her name under her feet before the snap; a small arrow over her head once the ball is live.
-        if (g.mode === "call") { if (o.role === "C") tagBox(who.first.slice(0, 8), sx + s * 1.5 + A.textWidth(who.first.slice(0, 8)) / 2 + 3, sy - s * 1.6, col); else tagBox(who.first.slice(0, 8), sx, sy + s * 0.55 + (o.role === "Y" ? 12 : 0), col); }
-        else if (o.role !== "QB" && P.phase !== "run" && P.phase !== "done") { c.fillStyle = NAVY; c.fillRect(Math.round(sx) - 4, Math.round(head) - 9, 9, 6); c.fillStyle = col; for (let k = 0; k < 4; k++) c.fillRect(Math.round(sx) - 3 + k, Math.round(head) - 8 + k, 7 - k * 2, 1); }
-        // The receiver you told your quarterback to throw to wears a gold star over her head.
-        if (o.role === g.target && (g.mode === "call" || P.phase === "pocket")) star(sx, head - (g.mode === "call" ? 12 : 21) + Math.round(Math.sin(t * 6) * 1.5));
+        // The receiver you told your quarterback to throw to wears a gold star and the word TARGET: under
+        // her name before the snap (the coach's reads are over the heads), over her head once the ball is live.
+        const tgt = o.role === g.target, name = who.first.slice(0, 8);
+        const mark = (x, y) => { tagBox("TARGET", x + 5, y, GOLD); star(x - A.textWidth("TARGET") / 2 - 3, y + 2 + (Math.sin(t * 6) > 0 ? 0 : -1)); };
+        if (g.mode === "call") {
+          const [nx, ny] = o.role === "C" ? [sx + s * 1.5 + A.textWidth(name) / 2 + 3, sy - s * 1.6] : [sx, sy + s * 0.55 + (o.role === "Y" ? 12 : 0)];
+          tagBox(name, nx, ny, col);
+          if (tgt) mark(nx - (o.role === "X" ? 10 : 0), ny + 13); // clear of the slot receiver's name beside her
+        } else if (o.role !== "QB" && P.phase !== "run" && P.phase !== "done") {
+          c.fillStyle = NAVY; c.fillRect(Math.round(sx) - 4, Math.round(head) - 9, 9, 6); c.fillStyle = col; for (let k = 0; k < 4; k++) c.fillRect(Math.round(sx) - 3 + k, Math.round(head) - 8 + k, 7 - k * 2, 1);
+          if (tgt && P.phase === "pocket") mark(sx, head - 24);
+        }
       });
       // The coach's read on each defender.
       if (S.tips && g.mode === "call") for (const d of P.def) {
@@ -546,9 +568,6 @@ export function createView(cv, opt = {}) {
         else if (g.mode === "call" && d.name) A.pixText(c, d.name.slice(0, 8), sx, head - 7 * sm - 3, sm, "#ffffff", "center", NAVY);
       }
     }
-    // Where your finger is pointing her.
-    const aim = live && (g.input.steer || g.input.move || g.input.qb);
-    if (aim) { const [sx, sy, s] = proj(...tv(aim)); c.strokeStyle = GOLD; c.lineWidth = 1.5; c.beginPath(); c.ellipse(sx, sy, s * 0.9 * (1 + 0.2 * Math.sin(t * 10)), s * 0.36, 0, 0, 7); c.stroke(); c.fillStyle = GOLD; c.fillRect(Math.round(sx) - 1, Math.round(sy) - 1, 2, 2); }
     // One line of help near the bottom, above the special move buttons.
     if (S.hint && S.tips && !(banner && t < banner.until)) { const w = A.textWidth(S.hint, sm) + 10, y = 22; c.fillStyle = "rgba(8,22,51,.8)"; c.fillRect(Math.round((LW - w) / 2), y - 3, Math.round(w), Math.round(7 * sm) + 6); A.pixText(c, S.hint, LW / 2, y, sm, "#ffffff"); }
     // The small call-out for a special move, and the big banner for the result of the play.
