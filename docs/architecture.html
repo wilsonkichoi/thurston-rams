@@ -71,7 +71,7 @@ aside p{margin:0 0 12px;color:var(--mute);font-size:14px}
 
   <div class="stage">
     <figure>
-      <svg id="svg" viewBox="0 0 860 560" role="img" aria-label="Architecture diagram: a person's browser talks only to the Cloudflare Worker. The Worker serves the public pages, reads and writes the private R2 storage, asks Workers AI for chatbot answers, and calls Amazon Cognito to send and check sign-in codes. GitHub Actions deploys the Worker.">
+      <svg id="svg" viewBox="0 0 860 560" role="img" aria-label="Architecture diagram: a person's browser talks only to the Cloudflare Worker. The Worker serves the public pages and the Rams Drive game, reads and writes the private R2 storage, asks Workers AI for chatbot answers, and calls Amazon Cognito to send and check sign-in codes. GitHub Actions deploys the Worker.">
         <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>
 
         <rect class="zone cf" x="250" y="110" width="370" height="330" rx="16"/>
@@ -86,7 +86,7 @@ aside p{margin:0 0 12px;color:var(--mute);font-size:14px}
         <g id="tag" hidden><rect x="-60" y="-34" width="120" height="22" rx="11"/><text y="-19"></text></g>
         <circle id="dot" r="8" hidden/>
       </svg>
-      <figcaption>The browser only ever talks to the Worker. Everything private sits behind it.<span class="pinch"> Pinch to zoom in.</span></figcaption>
+      <figcaption>For anything about the team, the browser only ever talks to the Worker. Everything private sits behind it.<span class="pinch"> Pinch to zoom in.</span></figcaption>
     </figure>
 
     <aside>
@@ -98,12 +98,13 @@ aside p{margin:0 0 12px;color:var(--mute);font-size:14px}
   </div>
 
   <div class="where">
-    <div><b>Public page</b><code>public/</code>: the page, its script and the schedule. No player names in here.</div>
-    <div><b>Worker</b><code>src/index.js</code> routes every request. <code>src/auth.js</code> sign-in, <code>src/members.js</code> invite list, <code>src/chat.js</code> team helper.</div>
-    <div><b>Private storage (R2)</b>Photos, player bios, the invite list and the helper's team notes. No public address.</div>
-    <div><b>Sign-in (Cognito)</b><code>aws/cognito.yaml</code> creates the user pool. It proves who owns an email address; the invite list decides who gets in.</div>
+    <div><b>Public pages</b><code>public/</code>: the home page, its script, the schedule and the game. No player names in here. The lettering is loaded from Google Fonts; nothing about the team goes there.</div>
+    <div><b>Worker</b><code>src/index.js</code> routes every request. <code>src/auth.js</code> sign-in, <code>src/members.js</code> invite list, <code>src/team.js</code> roster, <code>src/chat.js</code> team helper, <code>src/game.js</code> leaderboard.</div>
+    <div><b>Private storage (R2)</b>Photos, the roster and player bios, the invite list, the helper's team notes and the game's scores. No public address.</div>
+    <div><b>Sign-in (Cognito)</b><code>aws/cognito.yaml</code> creates the user pool. It proves who owns an email address; the invite list decides who gets in, and as what: coach, parent, player or guest.</div>
     <div><b>Team helper (Workers AI)</b>A language model that answers from the schedule, a rules digest and the team notes. It never sees the roster.</div>
-    <div><b>Deploy</b>Every push to <code>main</code> runs <code>.github/workflows/deploy.yml</code>, which publishes the Worker and the pages.</div>
+    <div><b>Game (Rams Drive)</b><code>public/play.html</code> and <code>public/game/</code>. It runs in the browser and anyone can play, with made-up names. Signed-in team members play with the real squad. The leaderboard shows names to them only.</div>
+    <div><b>Deploy</b>Every push to <code>main</code> runs <code>.github/workflows/deploy.yml</code>, which publishes the Worker and the pages. <code>test.yml</code> runs the tests on every pull request.</div>
   </div>
 </main>
 
@@ -113,9 +114,9 @@ const NODES={
   person:{x:20,y:215,w:170,h:70,t:'Browser',s:'visitor or team family'},
   inbox:{x:20,y:40,w:170,h:56,t:'Email inbox',s:'the person\'s own'},
   worker:{x:350,y:215,w:170,h:70,t:'Worker',s:'checks every request'},
-  pages:{x:270,y:140,w:150,h:50,t:'Public pages',s:'page, script, schedule'},
+  pages:{x:270,y:140,w:150,h:50,t:'Public pages',s:'pages, schedule, game'},
   ai:{x:450,y:140,w:150,h:50,t:'Workers AI',s:'language model'},
-  r2:{x:350,y:340,w:170,h:76,t:'Private storage (R2)',s:'photos, bios, invite list,',s2:'team notes'},
+  r2:{x:350,y:340,w:170,h:76,t:'Private storage (R2)',s:'photos, roster, invite list,',s2:'team notes, game scores'},
   cognito:{x:680,y:80,w:140,h:64,t:'Cognito',s:'user pool'},
   keys:{x:680,y:186,w:140,h:56,t:'Public keys',s:'to check sign-in tokens'},
   repo:{x:270,y:497,w:130,h:38,t:'Repo (main)'},
@@ -138,10 +139,10 @@ const F=(e,label,dir=1)=>({e,label,dir}); // dir -1 = travel the line backwards
 
 // ---- The stories ----
 const FLOWS=[
-  {id:'open',name:'Open the site',note:'Anyone, no sign-in. This is all a visitor ever touches.',steps:[
+  {id:'open',name:'Open the site',note:'Anyone, no sign-in.',steps:[
     [F('p-w','GET /'),'The browser asks for the site.',['person','worker']],
     [F('w-pages','fetch page'),'The Worker picks up the page, its script and the schedule. None of it holds player names.',['worker','pages']],
-    [F('p-w','page + headers',-1),'It sends them back with security headers added. Home and Schedule show right away; Squad and Photos show "Team families only".',['worker','person']],
+    [F('p-w','page + headers',-1),'It sends them back with security headers added. Home, Schedule and the Rams Drive game show right away; Squad and Photos show "Team families only".',['worker','person']],
   ]},
   {id:'signin',name:'Sign in',note:'Email address, then a 6-digit code. No password.',steps:[
     [F('p-w','email address'),'The person types their email address in the sign-in box.',['person','worker']],
@@ -153,11 +154,11 @@ const FLOWS=[
     [F('w-cog','check code'),'The Worker hands it to Cognito. If it matches, Cognito returns signed tokens that say "this is that email address".',['worker','cognito']],
     [F('p-w','sign-in cookie',-1),'The Worker stores the tokens in cookies the page\'s script can\'t read. Signed in for about six months on this device.',['worker','person']],
   ]},
-  {id:'members',name:'Open Squad or Photos',note:'Team families only. Checked again on every single request.',steps:[
+  {id:'members',name:'Open Squad or Photos',note:'Invited people only: team families and their guests. Checked again on every request.',steps:[
     [F('p-w','request + cookie'),'The browser asks for the roster or a photo. The sign-in cookie rides along.',['person','worker']],
     [F('w-keys','check signature'),'The Worker checks the token really was signed by our Cognito pool, using the pool\'s public keys (fetched once, then remembered).',['worker','keys']],
     [F('w-r2','still invited?'),'It looks the email address up in the invite list. Removed by the coach means locked out immediately.',['worker','r2']],
-    [F('w-r2','bios + photos',-1),'Invited: it reads the player bios and photos from private storage.',['r2','worker']],
+    [F('w-r2','bios + photos',-1),'Invited: it reads the roster, player bios and photos from private storage.',['r2','worker']],
     [F('p-w','roster, photos',-1),'Only now do names and photos leave the Worker.',['worker','person']],
   ]},
   {id:'ask',name:'Ask the helper',note:'Anyone can ask. Up to 8 questions a minute per visitor.',steps:[
@@ -167,7 +168,7 @@ const FLOWS=[
     [F('w-ai','answer',-1),'The model writes a short answer using only that briefing.',['ai','worker']],
     [F('p-w','answer',-1),'The answer appears in the chat box.',['worker','person']],
   ]},
-  {id:'teach',name:'Teach the helper',note:'Signed-in team members only. Nothing is saved without a click.',steps:[
+  {id:'teach',name:'Teach the helper',note:'Signed-in team members only, not guests. Nothing is saved without a click.',steps:[
     [F('p-w','"remember…"'),'A member tells the helper something new, like "bring a mouthguard to every practice".',['person','worker']],
     [F('w-ai','facts + message'),'The Worker tells the model this person is a member, so it may suggest a change to the notes.',['worker','ai']],
     [F('w-ai','reply + suggestion',-1),'The model replies and marks what it would save. It can\'t save anything itself.',['ai','worker']],
@@ -175,8 +176,24 @@ const FLOWS=[
     [F('p-w','Save'),'The member presses Save.',['person','worker']],
     [F('w-r2','write note'),'The Worker checks they are a member once more and writes the note. The next person who asks gets the new answer.',['worker','r2']],
   ]},
+  {id:'play',name:'Play Rams Drive',note:'Anyone can play. Only signed-in team members get the real squad.',steps:[
+    [F('p-w','GET /play'),'The browser asks for the game.',['person','worker']],
+    [F('w-pages','fetch game'),'The Worker picks up the game\'s page and scripts. They hold no names, and the art and sound are made in the browser.',['worker','pages']],
+    [F('p-w','game + headers',-1),'A visitor gets a team of made-up names and can play at once. The game itself runs in the browser, and a visitor\'s results are not saved.',['worker','person']],
+    [F('p-w','request + cookie'),'For someone who is signed in, the game asks for the squad. The sign-in cookie rides along.',['person','worker']],
+    [F('w-keys','check signature'),'The Worker checks the token, exactly as it does for Squad or Photos.',['worker','keys']],
+    [F('w-r2','still invited?'),'It checks the invite list, then reads the roster from private storage.',['worker','r2']],
+    [F('p-w','the squad',-1),'Only now do the real players\' names reach the game. Their abilities are dealt by chance in the browser for each game and are never stored.',['worker','person']],
+  ]},
+  {id:'board',name:'Leaderboard',note:'Names for signed-in team members. Numbers only for everyone else.',steps:[
+    [F('p-w','final score'),'A signed-in team member finishes a game and the browser sends the result.',['person','worker']],
+    [F('w-r2','add to totals'),'The Worker checks it is a result a real game can produce, takes at most one a minute per person, and adds it to that person\'s totals. A guest\'s result is not saved.',['worker','r2']],
+    [F('p-w','show the board'),'Later, someone opens the home page, which asks for the leaderboard.',['person','worker']],
+    [F('w-r2','read totals'),'The Worker reads the totals. No names are stored with them.',['worker','r2']],
+    [F('p-w','numbers only',-1),'A visitor gets wins, points and touchdowns, and every row reads "Rams player". For a signed-in team member the Worker adds names, worked out on the spot from the roster and the invite list.',['worker','person']],
+  ]},
   {id:'deploy',name:'Publish a change',note:'How an edit to the site goes live.',steps:[
-    [F('repo-act','push to main'),'A change is merged into the main branch on GitHub.',['repo','actions']],
+    [F('repo-act','push to main'),'A change is merged into the main branch on GitHub. The tests have already run on its pull request.',['repo','actions']],
     [F('act-w','wrangler deploy'),'GitHub Actions publishes the Worker and the public pages to Cloudflare. About a minute.',['actions','worker','pages']],
     [F('p-w','new version',-1),'The next visit gets the new version. Photos, notes and the invite list are untouched, because they live in storage, not in the code.',['worker','person']],
   ]},

@@ -15,9 +15,9 @@ Read this before changing [`architecture.html`](architecture.html). The picture 
 
 **One fixed picture, several stories.** The picture is the map of the system and never changes between stories. A story ("flow") is something a person does on the site. Picking a flow lights up its route, a gold dot travels one line per step, and the list on the right says in plain words what happens at each step.
 
-The main point the picture makes: **the browser only ever talks to the Worker, and everything private sits behind it.** Every line from the browser goes to the Worker. Do not draw a line from the browser to storage, the model or Cognito.
+The main point the picture makes: **for anything about the team, the browser only ever talks to the Worker, and everything private sits behind it.** Every line from the browser goes to the Worker. Do not draw a line from the browser to storage, the model or Cognito.
 
-The reader is a parent or a coach, not an engineer. Flows are named after what a person does ("Sign in", "Ask the helper"), not after components.
+The reader is a parent or a coach, not an engineer. Flows are named after what a person does ("Sign in", "Ask the helper", "Play Rams Drive"), not after components.
 
 ## Layout
 
@@ -93,6 +93,8 @@ When asked to update the diagram, compare each flow with the code it describes:
 | Sign in | `src/auth.js`, `src/members.js` |
 | Open Squad or Photos | `src/index.js`, `src/auth.js` (token check), `src/members.js` |
 | Ask the helper, Teach the helper | `src/chat.js`, rate limits in `wrangler.jsonc` |
+| Play Rams Drive | `public/play.js`, `start()` in `public/game/main.js`, `/api/players` in `src/index.js` |
+| Leaderboard | `src/game.js`, `/api/game` and `/api/board` in `src/index.js`, `loadBoard` in `public/app.js` |
 | Publish a change | `.github/workflows/deploy.yml` |
 
 The diagram simplifies on purpose. Keep these simplifications unless asked otherwise:
@@ -101,6 +103,11 @@ The diagram simplifies on purpose. Keep these simplifications unless asked other
 - "Public keys" is drawn as its own box. It is the Cognito pool's key list, which the Worker fetches once and remembers.
 - "Open the site" leaves out the page's small "am I signed in?" request (`/api/me`).
 - The storage box names the main things it holds, not every file. The full list is in `AGENTS.md` under "Where the data lives".
+- Google Fonts, where the pages get their lettering, has no box. It is named in the "Public pages" card under the diagram and in `ARCHITECTURE.md`. Nothing about the team goes there.
+- "Play Rams Drive" shows a visitor and a signed-in member one after the other. It leaves out the game's own "am I signed in?" request (`/api/me`), and that a signed-in member's game also reads the leaderboard.
+- "Leaderboard" shows one reply for both kinds of reader. The Worker answers a signed-in member on `/api/game` (with names) and everyone else on `/api/board` (numbers only).
+- The tests workflow (`test.yml`) has no box. "Publish a change" mentions it in words.
+- The coach's own screens (Roster, Invite list) and a parent's Guests have no flow.
 
 ## Checking a change
 
