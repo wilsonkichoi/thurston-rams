@@ -56,6 +56,7 @@ Sign-in emails come from Cognito's built-in sender (`no-reply@verificationemail.
 
 - Anyone can play at `/play`, with made-up players. Nothing a visitor does is saved. "Show me how" is a guided practice and saves nothing either.
 - Signed-in team members play with the team's own squad, pick their five and substitute, and their finished games go on the leaderboard. Players' abilities in the game are dealt by chance for each game and are never stored.
+- The game has three levels, Easy, Normal and Hard, chosen on its start screen. Every level counts the same on the leaderboard.
 - The leaderboard is on the home page. Signed-in team members see names. Everyone else sees the same rows as numbers only, each shown as "Rams player".
 - There is nothing to set up or look after. The scores are one file in the private bucket (`game/scores.json`), kept per sign-in address with no names in it. To clear the board, delete that file in the Cloudflare dashboard (R2 > `rams-photos`).
 
