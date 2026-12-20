@@ -210,21 +210,24 @@ const drawAccount=()=>{
   if(ME.member)$('drive-who').textContent=ME.type==='guest'?'You play with our own squad. Guests can play, but their results are not saved on the leaderboard.':'You play with our own squad, and your results go on the team leaderboard.';
 };
 // ---- The game's leaderboard. Signed-in team members get names; everyone else gets the numbers only. ----
-let BOARD=null,BSORT='wins';
+let BOARD=null,BSORT='wins',BALL=false;
+const BTOP=5; // the home page shows this many rows until asked for all of them
 const drawBoard=()=>{
   const el=$('board'),named=BOARD&&BOARD.names!==false;
   $('board-sort').hidden=!(BOARD&&BOARD.board.length>1);
-  $('board-note').textContent='Rams Drive, our flag football game. '+(named?'Only team families see the names.':'Names are shown to signed-in team families only.');
-  const play='<div class="tools"><a class="btn solid" href="/play">Play Rams Drive</a></div>';
-  if(!BOARD){el.innerHTML='<p class="empty">The leaderboard could not be loaded.</p>';return}
-  if(!BOARD.board.length){el.innerHTML='<p class="empty">Nobody has finished a game yet. Be the first.</p>'+play;return}
-  const rows=BSORT==='points'?[...BOARD.board].sort((a,b)=>b.pf-a.pf||b.td-a.td||b.w-a.w):BOARD.board;
+  if(!BOARD){el.innerHTML='<p class="lb-note">The leaderboard could not be loaded.</p>';return}
+  if(!BOARD.board.length){el.innerHTML='<p class="lb-note">Nobody has finished a game yet. Be the first.</p>';return}
+  const all=BSORT==='points'?[...BOARD.board].sort((a,b)=>b.pf-a.pf||b.td-a.td||b.w-a.w):BOARD.board;
+  // Top rows only, and your own row under them if it is further down.
+  const rows=all.map((r,i)=>({...r,place:i+1})).filter(r=>BALL||r.place<=BTOP||r.you);
   const big=k=>BSORT===k?'b':'span';
-  el.innerHTML=`<table class="lb-table"><thead><tr><th></th><th>Player</th><th>W-L</th><th>Points</th><th>Touchdowns</th><th class="opt">Games</th><th class="opt">Passes</th></tr></thead><tbody>${rows.map((r,i)=>
-    `<tr${r.you?' class="you"':''}><td>${i+1}</td><td>${named?esc(r.name)+(r.you?'<i>you</i>':''):'<span class="hid">Rams player</span>'}</td><td><${big('wins')}>${r.w}-${r.l}${r.t?'-'+r.t:''}</${big('wins')}></td><td><${big('points')}>${r.pf}</${big('points')}></td><td>${r.td}</td><td class="opt">${r.g}</td><td class="opt">${r.pct}%</td></tr>`).join('')}</tbody></table>
-    <p class="note" style="margin-top:12px">${BSORT==='points'?'Most points scored first, over all games played.':'Most wins first. Level on wins: points scored minus points given up, then the share of passes completed.'} ${ME.member?(ME.type==='guest'?'Guests can play, but their results are not saved.':''):'Results count for signed-in Rams families. Anyone can play for fun.'}</p>${play}`;
+  el.innerHTML=`<table class="lb-table"><thead><tr><th></th><th>Player</th><th>W-L</th><th>Points</th><th>TDs</th></tr></thead><tbody>${rows.map(r=>
+    `<tr${r.you?' class="you"':''}><td>${r.place}</td><td>${named?esc(r.name)+(r.you?'<i>you</i>':''):'<span class="hid">Rams player</span>'}</td><td><${big('wins')}>${r.w}-${r.l}${r.t?'-'+r.t:''}</${big('wins')}></td><td><${big('points')}>${r.pf}</${big('points')}></td><td>${r.td}</td></tr>`).join('')}</tbody></table>
+    ${all.length>BTOP?`<button type="button" class="lb-more" id="board-more" aria-expanded="${BALL}">${BALL?'Show the top '+BTOP:'Show all '+all.length}</button>`:''}
+    <p class="lb-note">${BSORT==='points'?'Most points scored first.':'Most wins first, then points difference.'} ${named?(ME.type==='guest'?'Guests can play, but their results are not saved.':'Only team families see the names.'):'Names are shown to signed-in team families only, and only their results count.'}</p>`;
 };
 $('board-sort').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;BSORT=b.dataset.sort;for(const x of $('board-sort').children)x.setAttribute('aria-pressed',x===b);drawBoard()});
+$('board').addEventListener('click',e=>{if(e.target.closest('#board-more')){BALL=!BALL;drawBoard()}});
 const loadBoard=async()=>{try{BOARD=await api(ME.member?'/api/game':'/api/board')}catch{BOARD=null}drawBoard()};
 
 const start=async()=>{
