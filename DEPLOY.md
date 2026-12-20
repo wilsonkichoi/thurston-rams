@@ -3,7 +3,7 @@
 What is public and what isn't:
 
 - **Public:** home, schedule, the logo, questions to the team helper (chatbot), the Rams Drive game played with made-up players, and the game's leaderboard without names.
-- **Invited people only:** the Squad (roster, player pages) and Photos, the game with the team's own squad, the leaderboard with names, and changing the helper's team notes. "Invited" = signed in through Amazon Cognito **and** on the coach's Invite list. A **guest** may look at the Squad and Photos and play the game, and nothing else (see "User types" below).
+- **Invited people only:** the Squad (roster, player pages) and Photos, the game with the team's own squad, the leaderboard with names, and changing the helper's team notes. "Invited" = signed in through Amazon Cognito **and** on the coach's Invite list. A **guest** may look at the Squad and Photos and play the game for the leaderboard, and nothing else (see "User types" below).
 
 ## Cloudflare (already done)
 
@@ -29,7 +29,7 @@ Signed in as coach, open **Coach** in the menu and go to **Invite list**. Each p
 
 **Player sign-in.** To let a player sign in herself, type her email address on her roster row and save. That puts the address on the invite list and lets her edit her own page. Only coaches see it. Clear the address (or remove its row from the invite list) and save to take her access away.
 
-**User types.** **Parent** can see everything, add photos and team notes, and invite guests. **Player** can do the same; her row appears by itself when you type her email on the roster, and she can edit her own page. **Guest** can look at the Squad and Photos and nothing else. A guest can play the game, but a guest's results are not saved.
+**User types.** **Parent** can see everything, add photos and team notes, and invite guests. **Player** can do the same; her row appears by itself when you type her email on the roster, and she can edit her own page. **Guest** can look at the Squad and Photos, and add or change nothing there. A guest can play the game, and a guest's results go on the leaderboard like everyone else's.
 
 **Guests.** A signed-in parent or player has a **Guests** section on the site: they type a relative's email address and that person can sign in, up to 8 guests each. You see every guest on the invite list with "Guest of" and the parent's address, and can remove any of them. Removing a parent or a player removes the guests they invited.
 
@@ -55,10 +55,11 @@ Sign-in emails come from Cognito's built-in sender (`no-reply@verificationemail.
 ## Rams Drive (the game)
 
 - Anyone can play at `/play`, with made-up players. Nothing a visitor does is saved. "Show me how" is a guided practice and saves nothing either.
-- Signed-in team members play with the team's own squad, pick their five and substitute, and their finished games go on the leaderboard. Players' abilities in the game are dealt by chance for each game and are never stored.
+- Everyone who is signed in (coach, parent, player or guest) plays with the team's own squad, picks their five and substitutes, and their finished games go on the leaderboard. Players' abilities in the game are dealt by chance for each game and are never stored.
 - The game has three levels, Easy, Normal and Hard, chosen on its start screen. Every level counts the same on the leaderboard.
-- The leaderboard is on the home page. Signed-in team members see names. Everyone else sees the same rows as numbers only, each shown as "Rams player".
-- There is nothing to set up or look after. The scores are one file in the private bucket (`game/scores.json`), kept per sign-in address with no names in it. To clear the board, delete that file in the Cloudflare dashboard (R2 > `rams-photos`).
+- The leaderboard is on the home page. Signed-in people see names. Everyone else sees the same rows as numbers only, each shown as "Rams player".
+- The name on a row: under the board, "Add your name" lets each signed-in person type a first and last name for themselves (both optional). Without one, a player with her own email on the roster is shown by her roster name, and anyone else by the part of their email address before the @. So signed-in people see the start of each other's email addresses until a name is typed.
+- There is nothing to set up or look after. The scores are one file in the private bucket (`game/scores.json`), kept per sign-in address with no names in it. To clear the board, delete that file in the Cloudflare dashboard (R2 > `rams-photos`). The typed names are a second file (`access/names.json`); a person's name goes when you take them off the Invite list.
 
 ## Security notes
 

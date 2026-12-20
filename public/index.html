@@ -148,6 +148,9 @@ nav .links a:hover,nav .links a:focus-visible{background:#ffffff1f;outline:none}
 .lb-table i{font-style:normal;font-size:12px;font-weight:600;background:var(--gold);color:#0f1a2e;border-radius:6px;padding:1px 7px;margin-left:6px}
 .lb-table b{font:800 20px/1 "Barlow Condensed",sans-serif;color:var(--gold)}
 .drive .lb-note{margin:8px 0 0;font-size:13px;color:#a9b6cf;max-width:none}
+.drive .lb-you{font-size:15px;color:#dbe5f7;overflow-wrap:anywhere}
+.drive .lb-you b{color:#fff}
+.drive .lb-you[hidden]{display:none}
 .lb-more{background:none;border:0;color:#fff;font:600 14px Barlow,sans-serif;text-decoration:underline;cursor:pointer;min-height:40px;padding:0 4px}
 @media(max-width:420px){.dboard{padding:12px 10px 10px}.lb-table th,.lb-table td{padding-inline:5px}.lb-table td{font-size:15px}}
 
@@ -384,6 +387,7 @@ footer p{margin:0;flex:1 1 260px}
       <div class="lb-head"><h3>Leaderboard</h3>
         <div class="lb-sort" id="board-sort" hidden><button type="button" data-sort="wins" aria-pressed="true">Most wins</button><button type="button" data-sort="points" aria-pressed="false">Top scorers</button></div></div>
       <div id="board"><p class="lb-note">Loading…</p></div>
+      <p class="lb-note lb-you" id="board-you" hidden></p>
     </div>
     <a class="drive-shot" href="/play" aria-label="Play Rams Drive"><img src="drive-shot.jpg" width="390" height="545" alt="Rams Drive on a phone: the Rams offense lined up on a pixel-art field with a crowd in the stands, and the special move buttons glowing gold"></a>
   </div>
@@ -428,7 +432,7 @@ footer p{margin:0;flex:1 1 260px}
 <section class="band main" id="guests" hidden>
   <div class="wrap">
     <div class="head" style="display:flex;flex-wrap:wrap;gap:6px 20px;align-items:baseline"><h2>Your guests</h2><span class="note" id="guest-count"></span></div>
-    <p class="note" style="max-width:62ch;font-size:15px">Want a grandparent or another relative to see the Squad and Photos? Add their email address. They sign in with that address and a code we email them. Guests can look, but can't add or change anything. Coach can see who you invited.</p>
+    <p class="note" style="max-width:62ch;font-size:15px">Want a grandparent or another relative to see the Squad and Photos? Add their email address. They sign in with that address and a code we email them. Guests can look, and play Rams Drive for the leaderboard, but can't add or change anything else. Coach can see who you invited.</p>
     <form class="guest-add" id="guest-form" novalidate>
       <input type="email" id="guest-email" aria-label="Guest's email address" placeholder="Guest's email address" maxlength="254" autocomplete="off" spellcheck="false">
       <button type="submit" class="btn solid">Invite guest</button>
@@ -448,7 +452,7 @@ footer p{margin:0;flex:1 1 260px}
     </form>
 
     <div class="head" style="margin-top:56px"><h2>Invite list</h2></div>
-    <p class="note" style="max-width:62ch;font-size:15px">Coach only. People on this list can open the Squad and Photos after they sign in with that email address. Everyone else sees only the public parts. Pick each person's type: a <b>Coach</b> can edit the roster and this list, a <b>Parent</b> or a <b>Player</b> can add photos and invite guests, and a <b>Guest</b> can look but not add or change anything. Press <b>Can edit</b> to choose the players whose pages that person may edit (bio and photo).</p>
+    <p class="note" style="max-width:62ch;font-size:15px">Coach only. People on this list can open the Squad and Photos after they sign in with that email address. Everyone else sees only the public parts. Pick each person's type: a <b>Coach</b> can edit the roster and this list, a <b>Parent</b> or a <b>Player</b> can add photos and invite guests, and a <b>Guest</b> can look and play Rams Drive for the leaderboard, but not add or change anything else. Press <b>Can edit</b> to choose the players whose pages that person may edit (bio and photo).</p>
     <form id="invite-form" novalidate>
       <div class="people-rows" id="invite-rows"></div>
       <div class="tools"><button type="button" class="btn" id="invite-add">Add user</button><button type="submit" class="btn solid">Save invite list</button><span class="status" id="invite-status" role="status"></span></div>
@@ -463,6 +467,21 @@ footer p{margin:0;flex:1 1 260px}
   <p class="who-for" id="picker-for"></p>
   <div class="checks" id="picker-list"></div>
   <div class="tools" style="margin-top:0"><button type="button" class="btn solid" id="picker-done">Done</button><button type="button" class="btn" id="picker-cancel">Cancel</button></div>
+</dialog>
+
+<dialog class="signin" id="name-dialog" aria-labelledby="name-title">
+  <button type="button" class="quiet x" id="name-close" aria-label="Close">Close</button>
+  <h2 id="name-title">Your name</h2>
+  <form class="edit" id="name-form" novalidate>
+    <p>This is the name next to your results on the Rams Drive leaderboard. Only people signed in to the team site see it. Both boxes are optional.</p>
+    <label for="name-first">First name</label>
+    <input id="name-first" maxlength="40" autocomplete="given-name">
+    <label for="name-last">Last name</label>
+    <input id="name-last" maxlength="40" autocomplete="family-name">
+    <p class="note" id="name-hint"></p>
+    <button type="submit" class="btn solid">Save</button>
+  </form>
+  <p class="status" id="name-status" role="status"></p>
 </dialog>
 
 <dialog class="signin" id="signin" aria-labelledby="signin-title">

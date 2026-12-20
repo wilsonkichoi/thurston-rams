@@ -83,6 +83,9 @@ const visitorNote = () => !S.me.loginReady ? '<p class="quiet">You are playing w
   : S.me.signedIn ? `<p class="quiet">You're signed in, but your email isn't on the team's invite list yet, so you are playing with made-up players. Ask Coach to add it to play with the squad and get on the leaderboard.</p>`
   : '<p class="quiet">You are playing with made-up players. Rams families: <a href="/#play-signin">sign in</a> to play with our own squad and get on the leaderboard.</p>';
 
+// What everyone signed in and on the team's list sees there: the name the board shows for them, and where to change it.
+const youNote = () => S.me.name ? `<p class="quiet">Your results go on the leaderboard as <b>${esc(S.me.name)}</b>. <a href="/#your-name">${S.me.first || S.me.last ? "Change your name" : "Add your name"}</a></p>` : "";
+
 // ---- Leaderboard ----
 const record = (r) => `${r.w}-${r.l}${r.t ? "-" + r.t : ""}`;
 const boardHtml = (b) => {
@@ -180,7 +183,7 @@ function home() {
       <div class="team" id="team"></div>
       <p class="quiet">The quarterback is who you play as. Abilities are dealt fresh for every game, and everyone gets the same total, so everybody has her turn to be the fast one. You can make substitutions during the game.</p>` : ""}
       <p class="quiet">The game has music and sound. You can switch it off in the Menu.</p>
-      ${S.visitor ? visitorNote() : S.board && S.board.canSave === false ? '<p class="quiet">Guests can play, but their results are not saved on the leaderboard.</p>' : ""}
+      ${S.visitor ? visitorNote() : youNote()}
     </section>
     <section class="card"><h2>How to play</h2>${HOW}${MORE}</section>
     <section class="card"><h2>The rules</h2>${RULES_HTML}
@@ -906,7 +909,6 @@ async function finish() {
   $("again").onclick = play; $("home").onclick = home; wireLevels();
   window.scrollTo(0, 0);
   if (S.visitor) { $("save-note").outerHTML = visitorNote(); return; }
-  if (S.board && S.board.canSave === false) { $("save-note").textContent = "Guests can play, but their results are not saved on the leaderboard."; return; }
   try {
     const { breakups, result, ...body } = r;
     S.board = await api("/api/game", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

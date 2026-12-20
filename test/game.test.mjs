@@ -1004,20 +1004,20 @@ test("the roster tells a signed-in player which entry is hers, so she starts as 
   assert.ok((await (await parent.call("/api/players")).json()).roster.every((p) => !p.you));
 });
 
-test("leaderboard: wins first, then points difference, then completion rate; names come from the roster", async () => {
+test("leaderboard: wins first, then points difference, then completion rate; a name is the roster's or the start of the address", async () => {
   const env = makeEnv();
   env.PHOTOS.put("team/roster.json", JSON.stringify({ players: [{ ...SAMPLE_ROSTER[0], email: "sam@example.com" }, SAMPLE_ROSTER[1]] }));
   env.PHOTOS.put("players/pat-test.json", JSON.stringify({ editors: ["parent@example.com"] }));
   invite(env, { "sam@example.com": { type: "player" }, "parent@example.com": {}, "fan@example.com": {} });
   const b = {};
   for (const who of ["sam", "parent", "fan", "coach"]) { b[who] = browser(worker, env); await b[who].signIn(cognito, `${who}@example.com`); }
-  assert.deepEqual(await (await b.sam.call("/api/game")).json(), { board: [], me: null, canSave: true });
+  assert.deepEqual(await (await b.sam.call("/api/game")).json(), { board: [], me: null });
 
   const first = await post(b.sam, RESULT);
   assert.equal(first.status, 200);
   const d = await first.json();
   assert.equal(d.saved, true);
-  assert.deepEqual(d.board, [{ name: "Sam Z.", g: 1, w: 1, l: 0, t: 0, pf: 14, td: 2, diff: 8, pct: 73, you: true }]);
+  assert.deepEqual(d.board, [{ name: "Sam Zzsample", g: 1, w: 1, l: 0, t: 0, pf: 14, td: 2, diff: 8, pct: 73, you: true }]);
   assert.deepEqual([d.me.g, d.me.w, d.me.yds, d.me.pulls, d.me.place], [1, 1, 90, 3, 1]);
   assert.equal((await post(b.sam, RESULT)).status, 429, "one result a minute at most");
 
@@ -1029,10 +1029,10 @@ test("leaderboard: wins first, then points difference, then completion rate; nam
   await post(b.coach, { ...RESULT, us: 6, them: 6, td: 1 });
   const board = (await (await b.fan.call("/api/game")).json()).board;
   assert.deepEqual(board.map((r) => [r.name, `${r.w}-${r.l}-${r.t}`, r.diff, r.pct, r.you]), [
-    ["Pat's family", "1-0-0", 20, 73, false],
-    ["Sam Z.", "1-0-0", 8, 73, false],
-    ["Rams family", "1-0-0", 8, 55, true],
-    ["Coach", "0-1-1", -13, 73, false],
+    ["parent", "1-0-0", 20, 73, false],
+    ["Sam Zzsample", "1-0-0", 8, 73, false],
+    ["fan", "1-0-0", 8, 55, true],
+    ["coach", "0-1-1", -13, 73, false],
   ]);
   // The home page's board for people who are not signed in: the same rows in the same order, numbers only.
   for (const who of [browser(worker, env), (() => { const x = browser(worker, env); return x; })()]) {
@@ -1042,16 +1042,16 @@ test("leaderboard: wins first, then points difference, then completion rate; nam
     assert.equal(pub.names, false);
     assert.deepEqual(pub.board.map((x) => [`${x.w}-${x.l}-${x.t}`, x.pf, x.td, x.diff, x.pct]), [["1-0-0", 20, 3, 20, 73], ["1-0-0", 14, 2, 8, 73], ["1-0-0", 14, 2, 8, 55], ["0-1-1", 6, 1, -13, 73]]);
     assert.deepEqual(Object.keys(pub.board[0]).sort(), ["diff", "g", "l", "pct", "pf", "t", "td", "w"], "nothing but numbers in a row");
-    assert.doesNotMatch(text, /Sam|Pat|Zz|Coach|family|@|"name"|you/i, "no names, no addresses, nothing that says who a row is");
+    assert.doesNotMatch(text, /Sam|Pat|Zz|coach|parent|fan|@|"name"|you/i, "no names, no addresses, nothing that says who a row is");
   }
   const stranger = browser(worker, env);
   stranger.jar.set("__Host-rams_id", await cognito.sign({ email: "stranger@example.com" }));
-  assert.doesNotMatch(await (await stranger.call("/api/board")).text(), /Sam|Pat|Zz|Coach|family|@/, "signed in but not invited: still no names");
+  assert.doesNotMatch(await (await stranger.call("/api/board")).text(), /Sam|Pat|Zz|coach|parent|fan|@/i, "signed in but not invited: still no names");
   assert.equal((await browser(worker, env).call("/api/board", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(RESULT) })).status, 401, "nothing can be saved there");
   // A second win puts Sam on top whatever the difference, and her totals add up.
   rewind(env);
   const again = await (await post(b.sam, { ...RESULT, us: 7, them: 6, td: 1, yds: 40 })).json();
-  assert.equal(again.board[0].name, "Sam Z.");
+  assert.equal(again.board[0].name, "Sam Zzsample");
   assert.deepEqual([again.me.g, again.me.w, again.me.pf, again.me.pa, again.me.yds, again.me.att], [2, 2, 21, 12, 130, 22]);
   // No name or address is stored with the scores beyond the sign-in address that keys them.
   const stored = JSON.parse(env.PHOTOS.dump("game/scores.json"));
@@ -1059,21 +1059,89 @@ test("leaderboard: wins first, then points difference, then completion rate; nam
   assert.doesNotMatch(JSON.stringify(Object.values(stored.players)), /Sam|Pat|Zz/);
   // Taken off the invite list: gone from the board at once.
   invite(env, { "sam@example.com": { type: "player" }, "parent@example.com": {} });
-  assert.deepEqual((await (await b.sam.call("/api/game")).json()).board.map((r) => r.name), ["Sam Z.", "Pat's family", "Coach"]);
+  assert.deepEqual((await (await b.sam.call("/api/game")).json()).board.map((r) => r.name), ["Sam Zzsample", "parent", "coach"]);
 });
 
-test("a guest can play and see the board, but a guest's result is not saved", async () => {
+test("a guest's result is saved and shown like anyone else's; only someone who is not signed in is left out", async () => {
   const env = makeEnv();
   invite(env, { "parent@example.com": {}, "nana@example.com": { type: "guest", host: "parent@example.com" } });
-  const nana = browser(worker, env);
-  await nana.signIn(cognito, "nana@example.com");
+  const nana = browser(worker, env), parent = browser(worker, env), visitor = browser(worker, env);
+  await nana.signIn(cognito, "nana@example.com"); await parent.signIn(cognito, "parent@example.com");
   assert.equal((await nana.call("/game/main.js")).status, 200);
-  assert.equal((await (await nana.call("/api/game")).json()).canSave, false);
-  assert.equal((await post(nana, RESULT)).status, 403);
-  assert.equal(env.PHOTOS.dump("game/scores.json"), undefined);
-  // A result saved before someone was made a guest no longer shows.
-  env.PHOTOS.put("game/scores.json", JSON.stringify({ players: { "nana@example.com": { g: 1, w: 1, l: 0, t: 0, pf: 8, pa: 0, comp: 1, att: 1 } } }));
-  assert.deepEqual((await (await nana.call("/api/game")).json()).board, []);
+  assert.deepEqual(await (await nana.call("/api/game")).json(), { board: [], me: null });
+  const saved = await post(nana, RESULT);
+  assert.equal(saved.status, 200);
+  const d = await saved.json();
+  assert.deepEqual([d.saved, d.me.g, d.me.w, d.me.place], [true, 1, 1, 1]);
+  assert.deepEqual(d.board.map((r) => [r.name, r.you]), [["nana", true]]);
+  assert.deepEqual((await (await parent.call("/api/game")).json()).board.map((r) => [r.name, r.you]), [["nana", false]], "the others see her row");
+  assert.equal((await (await visitor.call("/api/board")).json()).board.length, 1, "and she counts on the home page's board");
+  assert.equal((await post(nana, RESULT)).status, 429, "one result a minute for a guest too");
+  // Not signed in: nothing is saved.
+  assert.equal((await post(visitor, RESULT)).status, 401);
+  assert.deepEqual(Object.keys(JSON.parse(env.PHOTOS.dump("game/scores.json")).players), ["nana@example.com"]);
+  // The pages no longer tell a guest that her results are not saved.
+  for (const f of ["app.js", "game/main.js", "index.html"]) assert.doesNotMatch(await readFile(new URL("../public/" + f, import.meta.url), "utf8"), /results are not saved|canSave/, f);
+});
+
+const putName = (b, body, headers = {}) => b.call("/api/me", { method: "PUT", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+const me = async (b) => (({ first, last, name, fallback }) => ({ first, last, name, fallback }))(await (await b.call("/api/me")).json());
+
+test("everyone signed in can give themselves a first and last name for the board; without one it is the start of the address", async () => {
+  const env = makeEnv();
+  env.PHOTOS.put("team/roster.json", JSON.stringify({ players: [{ ...SAMPLE_ROSTER[0], email: "sam@example.com" }, SAMPLE_ROSTER[1]] }));
+  invite(env, { "sam@example.com": { type: "player" }, "parent@example.com": {}, "nana.q@example.com": { type: "guest", host: "parent@example.com" } });
+  const b = {};
+  for (const who of ["sam", "parent", "nana.q", "coach"]) { b[who] = browser(worker, env); await b[who].signIn(cognito, `${who}@example.com`); }
+  // Nobody has typed a name yet.
+  assert.deepEqual(await me(b.sam), { first: "", last: "", name: "Sam Zzsample", fallback: "Sam Zzsample" });
+  assert.deepEqual(await me(b["nana.q"]), { first: "", last: "", name: "nana.q", fallback: "nana.q" });
+  assert.deepEqual(await me(b.coach), { first: "", last: "", name: "coach", fallback: "coach" });
+  for (const who of ["sam", "parent", "nana.q", "coach"]) { await post(b[who], RESULT); }
+  const names = async (who = "parent") => (await (await b[who].call("/api/game")).json()).board.map((r) => r.name).sort();
+  assert.deepEqual(await names(), ["Sam Zzsample", "coach", "nana.q", "parent"]);
+
+  // Each type sets their own: a guest, a parent, a coach and a player. First and last are both optional.
+  const r = await putName(b["nana.q"], { first: "  Nana   ", last: "Zzguest" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { first: "Nana", last: "Zzguest", name: "Nana Zzguest", fallback: "nana.q" });
+  assert.equal((await putName(b.parent, { first: "Robin" })).status, 200);
+  assert.equal((await putName(b.coach, { last: "Zzcoach" })).status, 200);
+  assert.equal((await putName(b.sam, { first: "Sammy", last: "Z" })).status, 200);
+  assert.deepEqual(await names(), ["Nana Zzguest", "Robin", "Sammy Z", "Zzcoach"]);
+  assert.deepEqual(await me(b.parent), { first: "Robin", last: "", name: "Robin", fallback: "parent" });
+  assert.deepEqual(JSON.parse(env.PHOTOS.dump("access/names.json")).names["nana.q@example.com"], { first: "Nana", last: "Zzguest" });
+  // Both empty takes it off again: a player goes back to her roster name, anyone else to the start of the address.
+  await putName(b.sam, { first: "", last: " " }); await putName(b.parent, {});
+  assert.deepEqual(await names(), ["Nana Zzguest", "Sam Zzsample", "Zzcoach", "parent"]);
+  assert.ok(!("sam@example.com" in JSON.parse(env.PHOTOS.dump("access/names.json")).names));
+
+  // Long names are cut, odd characters and line breaks go, and markup stays plain text for the page to escape.
+  const long = await (await putName(b.parent, { first: "x".repeat(90), last: "A\n\u202eB\u0000 <b>" })).json();
+  assert.deepEqual([long.first.length, long.last], [40, "A B <b>"]);
+  for (const f of ["app.js", "game/main.js"]) assert.match(await readFile(new URL("../public/" + f, import.meta.url), "utf8"), /esc\(r\.name\)/, f + " escapes a name before showing it");
+  for (const body of [null, [], "Robin", { first: 5 }, { first: "Robin", last: { a: 1 } }]) assert.equal((await putName(b.parent, body)).status, 400, JSON.stringify(body));
+  // A name is your own: a field naming somebody else is ignored.
+  await putName(b.parent, { first: "Robin", last: "Zzparent", email: "coach@example.com", names: { "coach@example.com": { first: "Nope" } } });
+  assert.deepEqual(await names(), ["Nana Zzguest", "Robin Zzparent", "Sam Zzsample", "Zzcoach"]);
+
+  // Not for visitors, not for someone who is not on the list, and not from another site.
+  assert.equal((await putName(browser(worker, env), { first: "Vee" })).status, 401);
+  const stranger = browser(worker, env);
+  stranger.jar.set("__Host-rams_id", await cognito.sign({ email: "stranger@example.com" }));
+  assert.equal((await putName(stranger, { first: "Vee" })).status, 403);
+  assert.equal((await putName(b.parent, { first: "Evil" }, { origin: "https://evil.example" })).status, 403);
+  assert.ok(!("name" in (await (await stranger.call("/api/me")).json())), "nothing extra for someone who is not on the list");
+  // The public board never carries a name, typed or not.
+  assert.doesNotMatch(await (await browser(worker, env).call("/api/board")).text(), /Nana|Robin|Zz|Sam|coach|parent|@|"name"/i);
+  // Nothing typed is stored with the scores.
+  assert.doesNotMatch(env.PHOTOS.dump("game/scores.json"), /Nana|Robin|Zz/);
+
+  // The parent is taken off the invite list: their guest goes with them, and so do both typed names.
+  const save = await b.coach.call("/api/members", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ people: [{ email: "sam@example.com", type: "player", players: ["sam-sample"] }] }) });
+  assert.equal(save.status, 200);
+  assert.deepEqual(Object.keys(JSON.parse(env.PHOTOS.dump("access/names.json")).names), ["coach@example.com"]);
+  assert.deepEqual(await names("sam"), ["Sam Zzsample", "Zzcoach"]);
 });
 
 test("only results a real game can produce are saved, and only from this site", async () => {
