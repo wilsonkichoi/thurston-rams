@@ -614,7 +614,8 @@ test("with nobody to throw to, a quarterback on her own throws the ball away: a 
   assert.equal(g.drive.los, E.FIELD.START, "the ball stays where it was");
 });
 
-test("Boost: every tap makes your own player faster and bolder and fills the team's bar; a full bar makes the whole team faster for 3 seconds", () => {
+test("Boost: a tap fills the team's bar and nothing else; the tap that fills it makes the whole team faster for a few seconds", () => {
+  const TAPS = E.LEVELS.normal.taps;
   const g = E.createGame({ seed: 6 });
   g.specials.them = NO_MOVES();
   assert.equal(E.hustle(g), false, "nothing to boost before the snap");
@@ -622,7 +623,8 @@ test("Boost: every tap makes your own player faster and bolder and fills the tea
   E.practiceDrive(g, "them");
   E.setRole(g, "rush");
   E.snap(g);
-  // Nobody steers. How far your rusher gets toward the quarterback: left alone, tapping, and with the team boost on.
+  // Nobody steers. How far your rusher gets toward the quarterback: left alone, tapping (not yet enough to
+  // fill the bar), and with the team boost on.
   const sprint = (tap, prep = () => {}, role = "rush") => {
     const h = E.createGame({ seed: 6 });
     h.specials.them = NO_MOVES();
@@ -634,57 +636,68 @@ test("Boost: every tap makes your own player faster and bolder and fills the tea
   const full = (h) => { h.boost.bar = 1; h.boost.left = E.HUSTLE.secs; };
   const plain = sprint(false), tapping = sprint(true), boosted = sprint(false, full);
   assert.ok(plain.me > 2, `left alone she still rushes: ${plain.me.toFixed(2)} yards`);
-  assert.ok(tapping.me > plain.me * 1.2, `tapping: ${tapping.me.toFixed(2)} yards against ${plain.me.toFixed(2)}`);
-  assert.ok(boosted.me > plain.me * 1.1, `team boost: ${boosted.me.toFixed(2)} yards against ${plain.me.toFixed(2)}`);
-  // Your taps are for your own player; the team boost is for everybody. Here you are the safety and a teammate rushes.
+  // One level: until the bar is full everybody plays at her normal speed, however fast you tap.
+  assert.ok(Math.abs(tapping.me - plain.me) < 1e-9, `taps that have not filled the bar change nobody's speed: ${tapping.me.toFixed(2)} yards against ${plain.me.toFixed(2)}`);
+  assert.ok(tapping.h.boost.bar > 0.3 && tapping.h.boost.bar < 1 && tapping.h.boost.left === 0, `but the bar is filling: ${tapping.h.boost.bar.toFixed(2)}`);
+  assert.ok(boosted.me > plain.me * 1.2, `team boost: ${boosted.me.toFixed(2)} yards against ${plain.me.toFixed(2)}`);
+  // The boost is for everybody. Here you are the safety and a teammate rushes.
   const mate = sprint(false, undefined, "safety").mate, mateTaps = sprint(true, undefined, "safety").mate, mateFull = sprint(false, full, "safety").mate;
-  assert.ok(Math.abs(mateTaps - mate) < 0.01, "your own taps are for your own player");
-  assert.ok(mateFull > mate * 1.1, `team boost: a teammate ${mateFull.toFixed(2)} yards against ${mate.toFixed(2)}`);
-  // Pep: the faster you tap the more there is, never more than 1, and it drains away when you stop.
-  const pepAt = (every) => { const h = sprint(false).h; h.boost.pep = 0; for (let n = 0; n < 40; n++) { if (n % every === 0) E.hustle(h); E.tick(h, E.STEP); } return h.boost.pep; };
-  assert.ok(pepAt(6) > pepAt(20) + 0.3 && pepAt(6) <= 1 && pepAt(20) > 0, `ten taps a second ${pepAt(6).toFixed(2)}, three ${pepAt(20).toFixed(2)}`);
+  assert.ok(Math.abs(mateTaps - mate) < 1e-9, "a few taps do nothing for a teammate either");
+  assert.ok(mateFull > mate * 1.2, `team boost: a teammate ${mateFull.toFixed(2)} yards against ${mate.toFixed(2)}`);
   // The bar: the taps fill it, and the tap that fills it starts the boost and says so.
-  for (let n = 0; n < E.HUSTLE.taps - 1; n++) assert.equal(E.hustle(g), true);
+  for (let n = 0; n < TAPS - 1; n++) assert.equal(E.hustle(g), true);
   assert.ok(g.boost.bar > 0.95 && g.boost.bar < 1 && g.boost.left === 0, `one tap short: ${g.boost.bar.toFixed(3)}`);
   assert.equal(g.events.some((e) => e.id === "boost"), false);
   E.hustle(g);
   assert.equal(g.boost.bar, 1);
   assert.equal(g.boost.left, E.HUSTLE.secs);
-  assert.equal(g.boost.pep, 1);
   assert.deepEqual(g.events.filter((e) => e.id === "boost"), [{ id: "boost", by: "us" }]);
   // While it is on, more taps don't add to the bar. It runs down with the play and ends at empty.
   E.hustle(g);
   for (let n = 0; n < 60 && g.mode === "live"; n++) E.tick(g, E.STEP);
   assert.ok(g.boost.left < E.HUSTLE.secs - 0.9 && g.boost.bar < 0.8, `a second in: ${g.boost.left.toFixed(2)} seconds left`);
   assert.equal(g.events.filter((e) => e.id === "boost").length, 1, "one boost, said once");
-  assert.ok(g.boost.pep < 0.25, `a second without a tap and most of your pep is gone: ${g.boost.pep.toFixed(2)}`);
   // The boost belongs to the game, not the play: what is left goes on into the next play.
   g.boost.left = 2; g.boost.bar = 0.5;
   run(g, (g) => { g.boost.left = Math.max(g.boost.left, 1); });
   E.next(g);
   assert.ok(g.boost.left > 0.9 && g.mode === "call", "still boosted at the next snap");
-  assert.equal(g.boost.pep, 0, "your pep is for one play: the next one starts without any");
   // The Visitors have no boost: on your offense it is your receivers and your runner who get faster.
   const off = (prep, tap) => { const { g } = onePlay({ seed: 4, routes: { X: "go" }, target: null }); prep(g); E.snap(g); for (let n = 0; n < 60; n++) { if (tap && n % 6 === 0) E.hustle(g); E.tick(g, E.STEP); } return { x: g.play.off[IDX.X].y, d: g.play.def.find((d) => d.role === "R").y }; };
   const still = off(() => {}), all = off(full), tapped = off(() => {}, true);
-  assert.ok(all.x - still.x > 0.7, "with the team boost a receiver is most of a yard further after one second");
-  assert.ok(tapped.x - still.x > 0.1, `your taps speed up the routes too: ${(tapped.x - still.x).toFixed(2)} yards`);
+  assert.ok(all.x - still.x > 1.4, `with the team boost a receiver is a yard and a half further after one second: ${(all.x - still.x).toFixed(2)}`);
+  assert.ok(Math.abs(tapped.x - still.x) < 1e-9, "taps that have not filled the bar don't speed up the routes");
   assert.ok(Math.abs(all.d - still.d) < 0.01 && Math.abs(tapped.d - still.d) < 0.01, "their rusher is no faster");
   // A pass thrown to a boosted receiver still comes down where she is, whether the boost runs out while
-  // the ball is in the air or you stop tapping.
+  // the ball is in the air or your taps set it off while she is on her route.
   for (const how of ["team", "taps"]) {
     const { g: p } = onePlay({ seed: 4, look: { press: true, shade: 0 }, deep: false, routes: { X: "go" }, target: null });
     if (how === "team") { p.boost.bar = 1; p.boost.left = 1.2; }
     E.snap(p);
     let land = null;
     run(p, (p) => { const P = p.play; if (how === "taps" && P.phase === "pocket") E.hustle(p); if (P.phase === "pocket" && P.t >= 1) E.throwTo(p, IDX.X); if (P.phase === "air") land = { to: P.ball.to, o: { x: P.off[IDX.X].x, y: P.off[IDX.X].y }, left: P.ball.T - P.ball.t }; });
+    if (how === "taps") assert.equal(p.events.filter((e) => e.id === "boost").length, 1, "tapping through the play filled the bar");
     assert.ok(land && land.left < 0.03 && Math.hypot(land.to.x - land.o.x, land.to.y - land.o.y) < 0.3, `${how}: the ball and the receiver arrive together`);
   }
+  // On defense the boost is more than speed: every one of your defenders reaches further for a flag.
+  const pull = (on) => {
+    const h = E.createGame({ seed: 6 });
+    h.specials.them = NO_MOVES();
+    E.practiceDrive(h, "them"); E.setRole(h, "rush"); E.snap(h);
+    const P = h.play, me = P.def.find((d) => d.human), qb = P.off[0];
+    for (const d of P.def) if (d !== me) { d.x = 1; d.y = 68; }
+    if (on) full(h);
+    me.x = qb.x; me.y = qb.y + 1.1; // a little further away than an average defender can reach
+    E.tick(h, E.STEP);
+    return h.result && h.result.kind;
+  };
+  assert.notEqual(pull(false), "sack", "out of reach without the boost");
+  assert.equal(pull(true), "sack", "within reach with it");
 });
 
 // Whole games with nobody steering: your quarterback, your runner and your defender are on their own.
-function handsOff(seed, tapEvery) {
-  const g = E.createGame({ seed, roster: SAMPLE_ROSTER, qbId: SAMPLE_ROSTER[0].id });
+function handsOff(seed, tapEvery, level) {
+  const g = E.createGame({ seed, roster: SAMPLE_ROSTER, qbId: SAMPLE_ROSTER[0].id, level });
   const st = { stops: 0, given: 0, plays: 0, gained: 0, mine: 0 };
   let guard = 0;
   while (g.mode !== "over") {
@@ -700,30 +713,69 @@ function handsOff(seed, tapEvery) {
   return { g, ...st };
 }
 
-test("your own player is on her own: she throws, runs, dodges and defends by herself, and tapping is what makes her better", () => {
-  const sum = (tapEvery) => {
-    const t = { w: 0, l: 0, us: 0, them: 0, stops: 0, given: 0, plays: 0, gained: 0, mine: 0, comp: 0 };
-    for (let seed = 1; seed <= 60; seed++) {
-      const r = handsOff(seed, tapEvery), s = E.summary(r.g);
-      t.us += s.us; t.them += s.them; t.comp += s.comp; if (s.us > s.them) t.w++; else if (s.us < s.them) t.l++;
-      for (const k of ["stops", "given", "plays", "gained", "mine"]) t[k] += r[k];
-    }
-    return t;
-  };
-  const idle = sum(0), some = sum(20), lots = sum(8); // no taps, three a second, seven or eight a second
+// Sixty of those games, added up.
+function sixty(tapEvery, level) {
+  const t = { w: 0, l: 0, us: 0, them: 0, stops: 0, given: 0, plays: 0, gained: 0, mine: 0, comp: 0 };
+  for (let seed = 1; seed <= 60; seed++) {
+    const r = handsOff(seed, tapEvery, level), s = E.summary(r.g);
+    t.us += s.us; t.them += s.them; t.comp += s.comp; if (s.us > s.them) t.w++; else if (s.us < s.them) t.l++;
+    for (const k of ["stops", "given", "plays", "gained", "mine"]) t[k] += r[k];
+  }
+  return t;
+}
+
+test("your own player is on her own: she throws, runs, dodges and defends by herself, and tapping for the team boost is what makes the team better", () => {
+  const idle = sixty(0), some = sixty(20), lots = sixty(8); // no taps, three a second, seven or eight a second
   // Left completely alone the team still plays football: passes are caught, points are scored, flags are pulled.
   assert.ok(idle.comp > 60 * 5 && idle.us > 60 * 5 && idle.stops > 60, `hands off: ${idle.comp} catches, ${idle.us} points, ${idle.stops} stops of your own in 60 games`);
   assert.ok(idle.w < idle.l, `but hands off you lose more than you win: ${idle.w} wins, ${idle.l} losses`);
-  // The more you tap, the better it goes, on both sides of the ball.
-  assert.ok(some.w > idle.w + 6 && lots.w > some.w + 6, `wins in 60 games: ${idle.w} hands off, ${some.w} tapping, ${lots.w} tapping fast`);
+  // The more you tap, the more often the boost comes and the better it goes, on both sides of the ball.
+  assert.ok(some.w > idle.w + 6 && lots.w > some.w + 4, `wins in 60 games: ${idle.w} hands off, ${some.w} tapping, ${lots.w} tapping fast`);
   assert.ok(lots.gained / lots.mine > idle.gained / idle.mine + 1.5, `offense, yards a play: ${(idle.gained / idle.mine).toFixed(1)} hands off, ${(lots.gained / lots.mine).toFixed(1)} tapping fast`);
-  assert.ok(lots.given / lots.plays < idle.given / idle.plays - 1 && lots.stops > idle.stops * 1.3, `defense, yards a play: ${(idle.given / idle.plays).toFixed(1)} hands off, ${(lots.given / lots.plays).toFixed(1)} tapping fast; your stops ${idle.stops} and ${lots.stops}`);
+  assert.ok(lots.given / lots.plays < idle.given / idle.plays - 0.5, `defense, yards a play: ${(idle.given / idle.plays).toFixed(1)} hands off, ${(lots.given / lots.plays).toFixed(1)} tapping fast`);
   assert.ok(lots.l > 0, "and even tapping fast you can still lose");
 });
 
-test("your runner dodges by herself, and your taps make her faster", () => {
+test("levels: Easy, Normal and Hard change the Visitors and how fast the boost bar fills, and nothing about your own players", () => {
+  assert.deepEqual(E.LEVEL_IDS, ["easy", "normal", "hard"]);
+  // Normal is the game as it was: the Visitors are all average. Easy is below that in everything, Hard above.
+  for (const k of E.ABILITY_IDS) {
+    assert.equal(E.LEVELS.normal.them[k], 3);
+    assert.ok(E.LEVELS.easy.them[k] < 3 && E.LEVELS.easy.them[k] >= 1 && E.LEVELS.hard.them[k] > 3 && E.LEVELS.hard.them[k] <= 5, k);
+  }
+  assert.ok(E.LEVELS.easy.taps < E.LEVELS.normal.taps && E.LEVELS.normal.taps < E.LEVELS.hard.taps, "the bar fills fastest on Easy");
+  assert.equal(E.createGame({ seed: 2 }).level, "normal", "Normal unless you say so");
+  assert.equal(E.createGame({ seed: 2, level: "nightmare" }).level, "normal", "a level that does not exist is Normal");
+  for (const level of E.LEVEL_IDS) {
+    const g = E.createGame({ seed: 2, level, roster: SAMPLE_ROSTER, qbId: SAMPLE_ROSTER[0].id });
+    assert.equal(g.level, level);
+    // Every Visitor has the level's abilities, with the ball and without it. Your own players keep theirs.
+    for (const d of g.play.def) assert.deepEqual(d.ab, E.LEVELS[level].them);
+    g.play.off.forEach((o) => assert.deepEqual(o.ab, g.lineup[o.i].a));
+    E.practiceDrive(g, "them");
+    for (const o of g.play.off) assert.deepEqual(o.ab, E.LEVELS[level].them);
+    for (const d of g.play.def) assert.deepEqual(d.ab, g.lineup[d.li].a);
+    // The bar takes exactly the level's number of taps.
+    E.snap(g);
+    for (let n = 1; n < E.LEVELS[level].taps; n++) E.hustle(g);
+    assert.equal(g.boost.left, 0, `${level}: one tap short`);
+    E.hustle(g);
+    assert.equal(g.boost.left, E.HUSTLE.secs, `${level}: full after ${E.LEVELS[level].taps} taps`);
+  }
+  // The same player, tapping three times a second, on each level: Easy is won most often and Hard least,
+  // and Hard can still be won.
+  const easy = sixty(20, "easy"), normal = sixty(20, "normal"), hard = sixty(20, "hard");
+  assert.ok(easy.w > normal.w + 5 && normal.w > hard.w + 8, `wins in 60 games: ${easy.w} on Easy, ${normal.w} on Normal, ${hard.w} on Hard`);
+  assert.ok(easy.w >= 48, `Easy is won most of the time: ${easy.w} of 60`);
+  assert.ok(hard.w >= 12 && hard.l > hard.w - 12, `Hard is hard, and can be won: ${hard.w} wins, ${hard.l} losses`);
+  // Hands off, Hard is lost most of the time, and Easy is about even or better.
+  const easy0 = sixty(0, "easy"), hard0 = sixty(0, "hard");
+  assert.ok(easy0.w > easy0.l && hard0.l > hard0.w * 2, `hands off: Easy ${easy0.w} wins and ${easy0.l} losses, Hard ${hard0.w} and ${hard0.l}`);
+});
+
+test("your runner dodges by herself, and the team boost makes her faster", () => {
   // The same catch three ways. A Fire Pass knocks her own defender down, so the safety is the one in her way.
-  const carry = (tap, straight = false) => {
+  const carry = (boost, straight = false) => {
     const { g } = onePlay({ seed: 5, look: { press: true, shade: 0 }, deep: true, routes: { X: "in" }, target: null });
     E.useSpecial(g, "fire");
     E.snap(g);
@@ -732,8 +784,7 @@ test("your runner dodges by herself, and your taps make her faster", () => {
       const P = g.play;
       if (P.phase === "pocket" && P.t >= 1) E.throwTo(g, IDX.X);
       if (P.phase === "run") {
-        if (!at) at = { t: P.t, y: P.carrier.y };
-        if (tap && n % 6 === 0) E.hustle(g);
+        if (!at) { at = { t: P.t, y: P.carrier.y }; if (boost) { g.boost.bar = 1; g.boost.left = E.HUSTLE.secs; } } // the boost comes on as she catches it
         if (straight) g.input.steer = { x: P.carrier.x, y: P.carrier.y + 10 }; // held straight up the field, as the arrow keys can
         if (P.t - at.t <= 1) far = P.carrier.y - at.y;
         lean = Math.max(lean, Math.abs(P.carrier.vx));
@@ -742,11 +793,11 @@ test("your runner dodges by herself, and your taps make her faster", () => {
     }
     return { far, lean, at, yards: g.result.yards };
   };
-  const alone = carry(false), tapped = carry(true), held = carry(false, true);
+  const alone = carry(false), boosted = carry(true), held = carry(false, true);
   assert.ok(alone.at && alone.far > 3, `she runs up the field by herself: ${alone.far.toFixed(1)} yards in the first second`);
   assert.ok(alone.lean > 2 && held.lean < 0.5, `and leans away from the defender in front of her: ${alone.lean.toFixed(1)} yards a second sideways`);
   assert.ok(alone.yards > held.yards, `which gets her further than running straight at the safety: ${alone.yards} yards against ${held.yards}`);
-  assert.ok(tapped.far > alone.far * 1.05 && tapped.yards > alone.yards, `tapping: ${tapped.far.toFixed(2)} yards in the first second against ${alone.far.toFixed(2)}, ${tapped.yards} in all against ${alone.yards}`);
+  assert.ok(boosted.far > alone.far * 1.2 && boosted.yards > alone.yards, `team boost: ${boosted.far.toFixed(2)} yards in the first second against ${alone.far.toFixed(2)}, ${boosted.yards} in all against ${alone.yards}`);
 });
 
 test("pick a target before the snap: your quarterback throws to her as soon as she has made her cut, Auto QB or not, but never into a defender's hands", () => {

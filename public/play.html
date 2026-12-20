@@ -49,6 +49,14 @@ button{font:inherit;color:inherit}
 .card h3.sub{font-size:22px;font-weight:800;margin-top:6px}
 .card label{font-weight:600;font-size:15px;margin-bottom:-6px}
 .card select{font:600 17px Barlow,sans-serif;min-height:48px;padding:0 12px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
+/* Easy, Normal or Hard: the one you chose is gold with a tick, like the team plan */
+.levels{display:grid;gap:6px}
+.levels>div{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:6px;align-items:center}
+.levels span{font:700 11px Silkscreen,"Barlow Condensed",sans-serif;color:var(--mute);text-transform:uppercase;padding-right:4px}
+.levels button{min-height:46px;border-radius:12px;border:2px solid var(--line);background:var(--bg);font:700 19px "Barlow Condensed",sans-serif;letter-spacing:.02em;cursor:pointer;color:var(--mute);display:flex;align-items:center;justify-content:center;gap:5px}
+.levels button[aria-pressed=true]{border-color:#fff3b0;background:linear-gradient(#ffe45c,#f2b01e);color:#0f1a2e;font-weight:800;box-shadow:0 3px 0 #7a5200,0 0 12px 2px #f2c81eb0}
+.levels button i{font-style:normal;font-size:16px;line-height:1}
+.levels p{margin:0;font-size:14px;color:var(--mute);min-height:2.9em}
 .lookrow{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr);gap:12px;align-items:center}
 .lookrow canvas{width:100%;height:auto;border-radius:12px;border:2px solid var(--line);image-rendering:pixelated}
 .lookpick{display:grid;gap:8px}
@@ -121,19 +129,18 @@ button{font:inherit;color:inherit}
 @keyframes sp-nudge{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
 @media(prefers-reduced-motion:reduce){.specials button.ready,.specials button.lit,.sp-label.new,.specials button.ready::after{animation:none}.specials button.ready,.specials button.lit{box-shadow:0 3px 0 #7a5200,0 0 12px 3px #ffe45cb0}}
 @media(max-width:370px){.specials button{flex-direction:column;justify-content:center;text-align:center;gap:2px;padding:4px 2px}.specials img{width:21px;height:21px}.specials small{font-size:10px}}
-/* the team's boost bar at the side of the field: every tap on the field fills it a little */
+/* the team's boost bar at the side of the field: every tap on the field fills it a little. One colour from
+   empty to full; when it is full the team boost is on, the bar glows and runs back down */
 .boostbar{position:absolute;left:6px;bottom:70px;width:24px;height:min(40%,210px);min-height:96px;transform-origin:50% 100%;border-radius:12px;border:2px solid #ffffff99;background:#08163399;overflow:hidden;pointer-events:none;box-shadow:0 3px 0 #0008}
-.boostbar i{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(0deg,#3fd64a,#8dff6a 55%,#f2ff7a);transition:height .12s ease-out}
+.boostbar i{position:absolute;left:0;right:0;bottom:0;height:0;background:#8dff6a;transition:height .12s ease-out}
 .boostbar span{position:absolute;inset:0;z-index:1;display:grid;place-items:center;writing-mode:vertical-rl;text-orientation:upright;font:700 10px/1 Silkscreen,"Barlow Condensed",sans-serif;letter-spacing:2px;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000,0 1px 0 #000}
 .boostbar.hit{animation:bar-hit .16s ease-out}
 .boostbar.on,.boostbar.on.hit{border-color:#fff;animation:bar-on .4s ease-in-out infinite}
-.boostbar.on i{background:linear-gradient(0deg,#f2c81e,#fff27a)}
 @keyframes bar-hit{0%{transform:scale(1.2,1.06)}100%{transform:none}}
 @keyframes bar-on{0%,100%{box-shadow:0 0 0 0 #8dff6a00,0 3px 0 #0008}50%{box-shadow:0 0 18px 7px #8dff6ae6,0 3px 0 #0008}}
 @media(prefers-reduced-motion:reduce){.boostbar.on{animation:none;box-shadow:0 0 14px 5px #8dff6ac0}}
-/* a tap on the field while the ball is live is a boost: a ring pops where the finger landed (gold while the team boost is on) */
+/* a tap on the field while the ball is live fills the boost bar: a ring pops where the finger landed */
 .tapfx{position:absolute;z-index:2;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;border:4px solid #d9ff7a;background:radial-gradient(circle,#8dff6a66 0,#8dff6a26 45%,#8dff6a00 70%);box-shadow:0 0 12px 2px #8dff6a99;pointer-events:none;animation:tap-pop .38s ease-out forwards}
-.tapfx.on{border-color:#fff27a;background:radial-gradient(circle,#ffe45c80 0,#ffe45c33 45%,#ffe45c00 70%);box-shadow:0 0 14px 3px #ffe45cb0}
 @keyframes tap-pop{0%{transform:scale(.35);opacity:1}70%{opacity:.85}100%{transform:scale(1.5);opacity:0}}
 @media(prefers-reduced-motion:reduce){.tapfx{animation:tap-fade .3s linear forwards}}
 @keyframes tap-fade{0%{opacity:.9}100%{opacity:0}}
@@ -148,11 +155,14 @@ button{font:inherit;color:inherit}
 .tapnow b{font:800 34px/1 "Barlow Condensed",sans-serif;color:#8dff6a;text-transform:uppercase;letter-spacing:.02em}
 .tapnow i{font:700 12px/1.4 Silkscreen,"Barlow Condensed",sans-serif;font-style:normal;color:var(--gold);animation:tap-word .5s ease-in-out infinite alternate}
 .tapnow p{margin:6px 0 0;font-size:14px;color:var(--mute)}
+/* the team boost is on: the same panel shouts it */
+.tapnow.on b{color:#0f1a2e;background:#8dff6a;border-radius:10px;padding:4px 14px 6px;justify-self:center;box-shadow:0 0 18px 4px #8dff6ab0}
+.tapnow.on i{color:#8dff6a}
 @keyframes tap-word{0%{transform:scale(.94)}100%{transform:scale(1.08)}}
 @media(prefers-reduced-motion:reduce){.tapnow i{animation:none}}
 .recv4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .rc{display:grid;gap:3px;min-width:0}
-.recv4 button{background:var(--deep);border:2px solid var(--c);border-radius:12px;min-height:52px;padding:4px 2px;cursor:pointer;display:grid;justify-items:center;align-content:center;line-height:1.15;min-width:0}
+.recv4 button{background:var(--deep);border:2px solid var(--c);border-radius:12px;min-height:60px;padding:4px 2px;cursor:pointer;display:grid;justify-items:center;align-content:center;line-height:1.15;min-width:0}
 .recv4 i{font:800 13px/16px "Barlow Condensed",sans-serif;font-style:normal;background:var(--c);color:#0b1730;border-radius:5px;padding:0 5px;min-width:20px}
 .recv4 b{font-weight:600;font-size:14px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .recv4 span{font-size:12px;color:var(--mute)}
@@ -222,7 +232,10 @@ button{font:inherit;color:inherit}
 .abils small{font:700 9px Silkscreen,Barlow,sans-serif;color:var(--mute);width:24px}
 .abils u{display:flex;gap:2px;text-decoration:none}
 .abils u i{width:6px;height:9px;border-radius:2px;background:var(--line)}
-.abils u i.on{background:var(--gold)}
+/* one colour for each ability, the same wherever it is shown: speed green, arm gold, hands pink, defense blue */
+.abils u i.on{background:var(--ab)}
+.ab-speed{--ab:#35b85a}.ab-arm{--ab:#f2c81e}.ab-hands{--ab:#e0609a}.ab-def{--ab:#3b93f0}
+.moves .ab-dot{display:inline-block;width:10px;height:13px;border-radius:3px;background:var(--ab);margin-right:6px;vertical-align:-1px}
 .subs-in h4{margin:10px 0 6px;font:800 16px "Barlow Condensed",sans-serif;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
 .subs-in .btn.big{margin-top:10px}
 .hintrow{display:flex;align-items:center;justify-content:center;gap:10px;min-height:26px}
@@ -236,10 +249,29 @@ button{font:inherit;color:inherit}
 .hintrow .subs{min-height:34px}
 @media(max-width:370px){.plan span{display:none}.plan{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.plan button{font-size:15px;gap:2px}.plan button[aria-pressed=true]{font-size:16px}.plan button i{font-size:13px}.hintrow{gap:6px}}
 /* the receiver you told your quarterback to throw to */
-.recv4 .star{min-height:26px;padding:0 2px;border:2px dashed #f2c81e99;border-radius:9px;background:none;color:var(--gold);font:700 14px/1 "Barlow Condensed",sans-serif;letter-spacing:.02em;white-space:nowrap}
-.recv4 .star[aria-pressed=true]{border:2px solid #fff3b0;background:linear-gradient(#ffe45c,#f2b01e);color:#0f1a2e;font-weight:800;box-shadow:0 0 12px 2px #f2c81eb0}
-.rc.tgt>button:first-child{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold),0 0 12px 2px #f2c81e99}
-.rc.tgt>button:first-child b{color:var(--gold)}
+.rc.tgt>button{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold),0 0 12px 2px #f2c81e99}
+.rc.tgt>button b{color:var(--gold)}
+/* Target: one big button in the top right corner of the field, well away from the name buttons. A tap opens
+   the four receivers, in the order they line up, each as big as her name button */
+.tgtbox{position:absolute;top:6px;left:6px;right:6px;z-index:2;max-width:548px;margin-inline:auto;display:grid;justify-items:end;gap:6px;pointer-events:none}
+.tgtbox>*{pointer-events:auto}
+.tgt-btn{min-height:48px;max-width:70%;padding:3px 10px 3px 8px;border-radius:12px;border:2px solid var(--gold);background:#081633f0;box-shadow:0 3px 0 #000a;cursor:pointer;display:flex;align-items:center;gap:7px;text-align:left;line-height:1.1}
+.tgt-btn>i{font-style:normal;font-size:24px;line-height:1;color:var(--gold)}
+.tgt-btn span{display:block;min-width:0}
+.tgt-btn small{display:block;font:700 10px/1.3 Silkscreen,"Barlow Condensed",sans-serif;text-transform:uppercase;color:var(--gold)}
+.tgt-btn b{display:block;font:800 19px/1.1 "Barlow Condensed",sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tgt-btn em{font-style:normal;font-size:13px;color:var(--mute);margin-left:2px}
+.tgt-btn.on{border-color:#fff3b0;background:linear-gradient(#ffe45c,#f2b01e);color:#0f1a2e;box-shadow:0 3px 0 #7a5200,0 0 12px 2px #f2c81eb0}
+.tgt-btn.on>i,.tgt-btn.on small,.tgt-btn.on em{color:#0f1a2e}
+.tgt-list{width:100%;background:#081633f7;border:2px solid var(--gold);border-radius:14px;padding:8px;display:grid;gap:7px;box-shadow:0 6px 0 #0008,0 10px 26px #000a}
+.tgt-list p{margin:0;font-size:14px;font-weight:600;text-align:center}
+.tgt-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.tgt-row button{background:var(--deep);border:2px solid var(--c);border-radius:12px;min-height:60px;padding:4px 2px;cursor:pointer;display:grid;justify-items:center;align-content:center;gap:2px;line-height:1.15}
+.tgt-row i{font:800 13px/16px "Barlow Condensed",sans-serif;font-style:normal;background:var(--c);color:#0b1730;border-radius:5px;padding:0 5px;min-width:20px;text-align:center}
+.tgt-row b{font-weight:600;font-size:14.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tgt-list button[aria-pressed=true]{border-color:#fff3b0;background:linear-gradient(#ffe45c,#f2b01e);color:#0f1a2e;box-shadow:0 0 12px 2px #f2c81eb0}
+.tgt-none{min-height:46px;border-radius:12px;border:2px solid var(--line);background:var(--deep);font:600 15px Barlow,sans-serif;cursor:pointer}
+.tgt-list .tgt-none[aria-pressed=true]{border-color:var(--gold);background:var(--deep);color:var(--gold);box-shadow:none}
 .target{display:grid;grid-template-columns:40px minmax(0,1fr);gap:8px;align-items:center;text-align:left;width:100%;margin:0 0 8px;min-height:58px;padding:6px 8px;border-radius:12px;border:2px solid var(--gold);background:var(--bg);cursor:pointer;line-height:1.2}
 .target i{font-style:normal;font-size:28px;line-height:1;text-align:center;color:var(--gold)}
 .target b{display:block;font:800 19px "Barlow Condensed",sans-serif}
@@ -261,6 +293,8 @@ button{font:inherit;color:inherit}
 .coach small{display:flex;gap:6px;margin-top:6px}
 .coach small i{font-style:normal;font-size:11px;font-weight:600;color:#6b7387;border:1px solid #c9cfdd;border-radius:999px;padding:0 8px}
 .coach small i.on{background:#0f2a5c;border-color:#0f2a5c;color:#fff}
+/* when Coach points at the top of the field she moves down, out of the way */
+.coach.low{top:auto;bottom:214px}
 .coach.no{animation:coach-no .35s}
 @keyframes coach-no{0%,100%{transform:translateX(0)}25%{transform:translateX(-7px)}75%{transform:translateX(7px)}}
 .g-on{outline:4px solid #fff!important;outline-offset:2px;box-shadow:0 0 0 8px #f2c81e99,0 0 26px 10px #f2c81e!important;position:relative;z-index:2}
@@ -270,10 +304,10 @@ button{font:inherit;color:inherit}
 .g-spot b{font:700 10px/1.1 Silkscreen,"Barlow Condensed",sans-serif;color:#0f1a2e;text-align:center;text-transform:uppercase;background:#fffdf2;border-radius:6px;padding:2px 5px}
 @keyframes g-pulse{0%,100%{transform:scale(.85)}50%{transform:scale(1.08)}}
 @media(prefers-reduced-motion:reduce){.g-arrow,.g-spot,.coach.no{animation:none}}
-@media(max-width:370px){.pl{grid-template-columns:36px minmax(0,1fr) auto;padding:5px 6px}.abils small{width:22px}.abils u i{width:5px}.coach p{font-size:15px}}
+@media(max-width:370px){.levels span{display:none}.levels>div{grid-template-columns:repeat(3,minmax(0,1fr))}.tgt-row b{font-size:13px}.pl{grid-template-columns:36px minmax(0,1fr) auto;padding:5px 6px}.abils small{width:22px}.abils u i{width:5px}.coach p{font-size:15px}}
 .quiet a{color:var(--gold);font-weight:600}
 @media(max-width:370px){.downbar{font-size:12px;gap:6px;padding-inline:8px}.side{font-size:10px;padding:0 5px}.score{font-size:19px;gap:5px}.score b{font-size:10px}.drive{font-size:10px}.hud{gap:8px}}
-@media(max-height:620px){.panelwrap{height:176px}.recv4 button{min-height:44px}.recv4 .star{min-height:24px}.recv4.throw button{min-height:64px}.btn.big{min-height:44px}.tapnow{padding-top:6px}.tapnow b{font-size:28px}}
+@media(max-height:620px){.panelwrap{height:176px}.recv4 button{min-height:52px}.coach.low{bottom:188px}.recv4.throw button{min-height:64px}.btn.big{min-height:44px}.tapnow{padding-top:6px}.tapnow b{font-size:28px}}
 </style>
 </head>
 <body>

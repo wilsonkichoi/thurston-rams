@@ -9,7 +9,8 @@
 //
 // Players have abilities (speed, arm, hands, defense), but nobody on the roster is rated: the abilities
 // are dealt at random for each game (dealAbilities), they always add up to the same total, and they are
-// never stored. The Visitors are all average.
+// never stored. The Visitors are all the same: average on Normal, a little worse on Easy, a little better
+// on Hard (see LEVELS).
 
 export const FIELD = { W: 30, L: 70, OWN_GOAL: 10, MID: 35, GOAL: 60, START: 15 };
 export const RULES = { RUSH: 7, CLOCK: 7, NO_RUN: 5, DRIVES: 3 };
@@ -22,7 +23,7 @@ const V = { recv: 6, carry: 5.7, ball: 19, pedal: 4.2, qb: 3.4, scramble: 3.9, h
 // (a little slower on purpose, so your own defender decides the play).
 const DEF = {
   cpu: { cover: 5.6, pursue: 6.05, rush: 4.1, react: 0.36, deep: 6.1 },
-  mates: { cover: 5.5, pursue: 5.75, rush: 3.8, react: 0.4, deep: 5.8 },
+  mates: { cover: 5.4, pursue: 5.6, rush: 3.8, react: 0.42, deep: 5.7 },
 };
 const ACCEL = 22;
 const PULL = 0.95; // how close a defender has to be to pull a flag
@@ -52,15 +53,25 @@ export const TUNE = { target: 1.8 };
 // ---- Boost ----
 // Your own player goes to the right place by herself: your quarterback throws, your runner runs and
 // dodges, your defender covers or chases. What you do is tap the field, again and again, while the ball is
-// live. Every tap adds to your pep (0 to 1; it drains away in about a second, so the faster you tap the
-// more there is) and fills the team's boost bar.
-//   Pep on offense: your receivers run their routes faster (routes), and whoever catches the ball runs
-//   faster with it (speed).
-//   Pep on defense: your defender plays harder. Left alone she only does `lazy` of her job; with pep she
-//   is faster (keen), reaches further for the flag (reach) and gets a hand on more passes (hands).
-//   The bar: when it is full the whole team is `team` times faster for `secs` seconds, then it starts
-//   again from empty. taps: how many fill it.
-export const HUSTLE = { taps: 50, secs: 3, team: 1.15, perTap: 0.25, tau: 0.6, speed: 0.12, routes: 0.04, reach: 0.3, hands: 0.6, lazy: 0.85, keen: 0.35 };
+// live. Every tap fills the team's boost bar, and that is all a tap does: until the bar is full everybody
+// plays at her normal speed. The tap that fills it sets off the team boost, for everyone on your team at
+// once and for `secs` seconds:
+//   on offense your receivers run their routes `team` times faster, and so does whoever has the ball;
+//   on defense every one of your defenders is `team` times faster, reaches further for a flag (reach) and
+//   gets a hand on more passes (hands, in yards).
+// Then the bar starts again from empty. How many taps fill it depends on the level (LEVELS).
+export const HUSTLE = { secs: 4, team: 1.3, reach: 0.3, hands: 0.5 };
+
+// ---- Levels ----
+// Easy, Normal or Hard, picked on the start screen. them: the abilities of every Visitor (3 is average, and
+// the Visitors are all alike). taps: how many taps fill your boost bar. moves: how keen the Visitors are to
+// use their special moves (1 is as on Normal). The practice is always played on Normal.
+export const LEVELS = {
+  easy: { name: "Easy", what: "The Visitors are a step slower and drop more passes, and your boost bar fills quickly.", them: { speed: 2.6, arm: 2.5, hands: 2.5, def: 2.5 }, taps: 18, moves: 0.5 },
+  normal: { name: "Normal", what: "An even game. Read the defense and keep tapping.", them: { speed: 3, arm: 3, hands: 3, def: 3 }, taps: 24, moves: 1 },
+  hard: { name: "Hard", what: "The Visitors are quicker, cover tighter and use their special moves more. Your boost bar takes longer to fill.", them: { speed: 4, arm: 4, hands: 4, def: 4 }, taps: 32, moves: 1.5 },
+};
+export const LEVEL_IDS = Object.keys(LEVELS);
 
 // ---- Special moves ----
 // Video-game extras on top of the real rules. Each team gets each move once a game.
@@ -248,10 +259,11 @@ const pick = (R, list) => list[Math.floor(R() * list.length)];
 // in the order quarterback, center, left, slot, right; left out, five are picked by chance for each drive.
 // auto: Auto QB. Your quarterback slides away from the rusher and throws to an open receiver by herself,
 // so the person playing can think about the routes and tap for Boost. The game always plays with it on;
-// only the tests switch it off, to throw at a moment of their own choosing.
-export function createGame({ seed = 1, roster = [], qbId = "", auto = true, five = null } = {}) {
+// only the tests switch it off, to throw at a moment of their own choosing. level: "easy", "normal" or "hard".
+export function createGame({ seed = 1, roster = [], qbId = "", auto = true, five = null, level = "normal" } = {}) {
   const g = {
     rand: rng(seed), order: [], idx: 0,
+    level: LEVELS[level] ? level : "normal",
     score: { us: 0, them: 0 },
     stats: { att: 0, comp: 0, yds: 0, td: 0, int: 0, sacked: 0, pulls: 0, sacks: 0, picks: 0, breakups: 0, plays: 0 },
     roster: roster.filter((p) => p && p.first).map((p) => ({ id: p.id, first: String(p.first), last: String(p.last || ""), n: p.n ?? null, a: cleanA(p.a) })),
@@ -259,7 +271,7 @@ export function createGame({ seed = 1, roster = [], qbId = "", auto = true, five
     routes: { ...STYLES.balanced.routes },
     style: { o: "balanced", d: "balanced" }, // the team plan, for offense and for defense
     target: null, // the receiver you told your quarterback to throw to: "C", "X", "Y", "Z" or nobody
-    boost: { bar: 0, left: 0, pep: 0 }, // bar: 0 to 1. left: seconds of team boost still to go. pep: your own burst, 0 to 1
+    boost: { bar: 0, left: 0 }, // bar: 0 to 1. left: seconds of team boost still to go
     role: "safety", // on defense: "safety" or "rush"
     mode: "call", poss: "us", drive: null, play: null, result: null, acc: 0,
     input: { move: null, steer: null, qb: null }, // where your finger is: your defender, your runner, your quarterback
@@ -316,10 +328,11 @@ export function swapSpots(g, a, b) {
   suitUp(g);
   return true;
 }
-// Give everyone lined up for this play the abilities of the player in her spot. The Visitors are average.
+// Give everyone lined up for this play the abilities of the player in her spot. The Visitors are all alike:
+// average on Normal, see LEVELS.
 function suitUp(g) {
   const P = g.play, us = g.poss === "us";
-  for (const o of P.off) o.ab = us ? g.lineup[o.i].a : AVG;
+  for (const o of P.off) o.ab = us ? g.lineup[o.i].a : LEVELS[g.level].them;
   layoutDefense(g);
 }
 
@@ -375,7 +388,6 @@ function setupPlay(g) {
   g.mode = "call";
   g.result = null;
   g.input.move = g.input.steer = g.input.qb = null;
-  g.boost.pep = 0;
 }
 
 function layoutDefense(g) {
@@ -393,7 +405,7 @@ function layoutDefense(g) {
   def.push(mk("S", 15, y0 + (call.deep ? 14 : 3.5), { deep: call.deep, cover: 1, look: { press: true, shade: 0 }, turned: true, human: human === "S", li: human === "S" ? 0 : 1, name: us ? "" : nameOf(g, human === "S" ? 0 : 1) }));
   // The rusher starts 7 yards from the line of scrimmage. If she doesn't rush, she guards the short middle.
   def.push(mk("R", call.rushX, y0 + RULES.RUSH, { rush: call.rush, human: human === "R", li: human === "R" ? 0 : 1, name: us ? "" : nameOf(g, human === "R" ? 0 : 1) }));
-  for (const d of def) { d.x0 = d.x; d.y0 = d.y; d.ab = us ? AVG : g.lineup[d.li].a; }
+  for (const d of def) { d.x0 = d.x; d.y0 = d.y; d.ab = us ? LEVELS[g.level].them : g.lineup[d.li].a; }
   P.def = def;
 }
 // Set the defense's call by hand: { deep, rush, rushX, looks: [{ press, shade } x3] }. The tests use this.
@@ -429,21 +441,20 @@ export function setTarget(g, role) {
   g.target = role || null;
   return true;
 }
-// Tap, tap, tap: pep for your own player, and the team's boost bar fills. See HUSTLE.
+// Tap, tap, tap: the team's boost bar fills, and the tap that fills it sets off the team boost. See HUSTLE.
+// While the boost is on, taps add nothing: the bar is counting down.
 export function hustle(g) {
   if (g.mode !== "live") return false;
   const b = g.boost;
-  b.pep = Math.min(1, b.pep + HUSTLE.perTap);
   if (b.left <= 0) {
-    b.bar = Math.min(1, b.bar + 1 / HUSTLE.taps);
+    b.bar = Math.min(1, b.bar + 1 / LEVELS[g.level].taps);
     if (b.bar > 1 - 1e-9) { b.bar = 1; b.left = HUSTLE.secs; g.events.push({ id: "boost", by: "us" }); }
   }
   return true;
 }
-// How much faster right now: your whole team, your own player, and your receivers on their routes.
-const teamK = (g) => (g.boost.left > 0 ? HUSTLE.team : 1);
-const pepK = (g) => 1 + HUSTLE.speed * g.boost.pep;
-const routeK = (g) => teamK(g) * (1 + HUSTLE.routes * g.boost.pep);
+// Is the team boost on, and how much faster is your team right now?
+const boosted = (g) => g.boost.left > 0;
+const teamK = (g) => (boosted(g) ? HUSTLE.team : 1);
 export function snap(g) {
   if (g.mode !== "call") return;
   const P = g.play, us = g.poss === "us";
@@ -458,7 +469,7 @@ export function snap(g) {
     if (P.armed.read) lockRead(g);
   }
   // The other team's special moves: each once a game, at a moment of its own choosing.
-  const theirs = g.specials.them, R = g.rand, roll = (id, chance) => theirs[id] > 0 && R() < chance;
+  const theirs = g.specials.them, R = g.rand, keen = LEVELS[g.level].moves, roll = (id, chance) => theirs[id] > 0 && R() < chance * keen;
   if (us) P.plan = { freezeAt: roll("freeze", 0.16) ? 0.3 + R() * 0.5 : null, dash: roll("dash", 0.3), read: roll("read", 0.16) };
   else P.plan = { pumpAt: roll("pump", 0.2) ? 0.6 + R() * 0.4 : null, fire: roll("fire", 0.2), turbo: roll("turbo", 0.3) };
   P.pick = us && g.target ? RECEIVERS.indexOf(g.target) + 1 : 0;
@@ -474,7 +485,7 @@ const reachOf = (qb, fire) => (MAX_THROW + ((qb.ab || AVG).arm - 3) * ARM_REACH)
 const firing = (g) => { const us = g.poss === "us"; return g.specials[us ? "us" : "them"].fire > 0 && (us ? g.play.armed.fire : !!g.play.plan.fire); };
 // Where a throw to receiver i would go if it left now: the ball leads her to where she will be.
 function aim(g, i, fire) {
-  const P = g.play, qb = P.off[0], o = P.off[i], v = V.recv * spd(o), k = g.poss === "us" ? routeK(g) : 1;
+  const P = g.play, qb = P.off[0], o = P.off[i], v = V.recv * spd(o), k = g.poss === "us" ? teamK(g) : 1;
   const speed = V.ball * (fire ? 1.5 : 1) * by(qb, "arm", 0.08), frozen = Math.max(0, P.fx.freeze - Math.max(P.t, P.fx.freezeFrom));
   let T = 0.5, to;
   for (let n = 0; n < 5; n++) {
@@ -583,8 +594,8 @@ function seen(P, o, react, shade = 0) {
   return { x: a[0] + (a[0] - b[0]) * k, y: a[1] + (a[1] - b[1]) * k, rx: a[0], ry: a[1], still: Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.2 && t > 0.3 };
 }
 
-// How close she has to get to pull a flag. Flag Dash reaches further.
-const reach = (P, d, pep = 0) => PULL * by(d, "def", 0.1) * (P.fx.dasher === d && P.t < P.fx.dash ? BOOST.dashReach : 1) * (d.human ? 1 + HUSTLE.reach * pep : 1);
+// How close she has to get to pull a flag. Flag Dash reaches further, and so does your team with the boost on.
+const reach = (P, d, boost = false) => PULL * by(d, "def", 0.1) * (P.fx.dasher === d && P.t < P.fx.dash ? BOOST.dashReach : 1) * (boost && d.mine ? 1 + HUSTLE.reach : 1);
 // Knocked down by Turbo or a Fire Pass: she can't move or pull a flag for a moment.
 const down = (P, d) => P.t < (d.stun || 0);
 
@@ -604,11 +615,9 @@ function step(g) {
   const fx = P.fx, frozen = P.t >= fx.freezeFrom && P.t < fx.freeze;
   // Freeze stops the receivers' routes (and their quarterback's timing) for a moment.
   if (!frozen) P.rt += STEP; else if (P.cpu) P.cpu.at += STEP;
-  // The team boost runs down while the ball is live; your own pep drains away fast, so keep tapping.
-  const B = g.boost, team = teamK(g), pep = pepK(g);
+  // The team boost runs down while the ball is live, and the bar with it.
+  const B = g.boost, team = teamK(g), on = boosted(g);
   if (B.left > 0) { B.left = Math.max(0, B.left - STEP); B.bar = B.left / HUSTLE.secs; }
-  B.pep *= Math.exp(-STEP / HUSTLE.tau);
-  if (B.pep < 0.005) B.pep = 0;
   if (P.phase === "pocket") {
     const plan = P.plan;
     if (plan.freezeAt != null && P.t >= plan.freezeAt) { plan.freezeAt = null; spend(g, "them", "freeze"); fx.freezeFrom = P.t; fx.freeze = P.t + FX.freeze; }
@@ -616,13 +625,13 @@ function step(g) {
   }
 
   if (P.phase !== "run") {
-    const k = !us ? 1 : P.phase === "air" ? P.recvK : routeK(g);
+    const k = !us ? 1 : P.phase === "air" ? P.recvK : team;
     for (const o of P.off.slice(1)) {
       if (k !== 1 && !frozen) o.extra += V.recv * spd(o) * (k - 1) * STEP;
       const [x, y] = posOnPath(o.path, V.recv * spd(o) * P.rt + o.extra);
       o.vx = (x - o.x) / STEP; o.vy = (y - o.y) / STEP; o.x = x; o.y = y;
     }
-  } else runCarrier(g, team * pep);
+  } else runCarrier(g, team);
 
   // Defense.
   const ballTo = P.phase === "air" ? P.ball.to : null, c = P.carrier;
@@ -631,23 +640,22 @@ function step(g) {
     let tx, ty, max;
     if (d.human && g.input.move) { tx = g.input.move.x; ty = g.input.move.y; max = V.human; }
     else {
-      // On her own, your defender does her job: a little slowly if you leave her to it, hard if you boost her.
-      const k = d.human ? HUSTLE.lazy + HUSTLE.keen * B.pep : 1;
+      // On her own, your defender does her job.
       if (c) {
         const lead = Math.min(0.55, dist(d, c) / 8);
-        tx = c.x + c.vx * lead; ty = c.y + c.vy * lead; max = (d.human ? V.human : T.pursue) * k;
+        tx = c.x + c.vx * lead; ty = c.y + c.vy * lead; max = d.human ? V.human : T.pursue;
       } else if (d.role === "CB" || (d.role === "S" && !d.deep)) {
         [tx, ty, max] = coverTarget(g, d, T);
         if (ballTo && P.target === d.cover) { tx = (tx + ballTo.x) / 2; ty = (ty + ballTo.y) / 2; }
       } else if (d.role === "S") {
         // Deep safety: stay over the top of the deepest receiver, then run to the ball once it is thrown.
-        if (ballTo) { tx = ballTo.x; ty = ballTo.y; max = T.deep * k; }
+        if (ballTo) { tx = ballTo.x; ty = ballTo.y; max = T.deep; }
         else {
           const deepest = P.off.slice(1).reduce((a, b) => (b.y > a.y ? b : a));
           const far = deepest.y > P.los + 8;
-          tx = far ? 15 + (deepest.x - 15) * 0.45 : 15; ty = Math.max(d.y0, deepest.y + 5); max = V.pedal * k;
+          tx = far ? 15 + (deepest.x - 15) * 0.45 : 15; ty = Math.max(d.y0, deepest.y + 5); max = V.pedal;
         }
-      } else if (d.rush) { tx = qb.x; ty = qb.y; max = (d.human ? V.human * 0.8 : T.rush) * k; if (ballTo) { tx = ballTo.x; ty = ballTo.y; } }
+      } else if (d.rush) { tx = qb.x; ty = qb.y; max = d.human ? V.human * 0.8 : T.rush; if (ballTo) { tx = ballTo.x; ty = ballTo.y; } }
       else {
         // Not rushing: guard the short middle and pick up anyone who crosses it.
         if (ballTo) { tx = ballTo.x; ty = ballTo.y; max = T.deep; }
@@ -660,7 +668,7 @@ function step(g) {
     // Pump Fake: the coverage bites and stands still. Your own defender never has to.
     if (P.t < fx.pump && !d.human && !c) { d.vx = d.vy = 0; continue; }
     max *= spd(d);
-    if (!us) max *= d.human && g.input.move ? team * pep : team;
+    if (!us) max *= team;
     if (fx.jump && ballTo) max *= BOOST.jump;
     const dashing = fx.dasher === d && P.t < fx.dash;
     moveToward(d, tx, clamp(ty, 0.5, FIELD.L - 0.5), dashing ? max * BOOST.dash : max, dashing ? 200 : ACCEL);
@@ -669,10 +677,10 @@ function step(g) {
   if (P.phase === "pocket") {
     const up = P.def.filter((d) => !down(P, d)), rusher = (up.length ? up : P.def).reduce((a, b) => (dist(b, qb) < dist(a, qb) ? b : a));
     const gap = dist(rusher, qb);
-    if (gap < reach(P, rusher, B.pep) && !down(P, rusher)) { P.puller = rusher; return finish(g, "sack"); }
+    if (gap < reach(P, rusher, on) && !down(P, rusher)) { P.puller = rusher; return finish(g, "sack"); }
     if (P.t >= RULES.CLOCK) return finish(g, "clock");
     if (!us) cpuQuarterback(g, rusher, gap);
-    else yourQuarterback(g, rusher, gap, team * pep);
+    else yourQuarterback(g, rusher, gap, team);
   } else if (P.phase === "air") {
     const b = P.ball;
     b.t += STEP;
@@ -750,10 +758,10 @@ function resolveCatch(g) {
   for (const d of P.def) if (dist(d, b.to) < dist(near, b.to)) near = d;
   const sep = dist(near, b.to);
   P.sep = sep; P.near = near;
-  // Your own defender gets a hand on more passes the more you boost her; a rushed throw is a little off.
+  // With the team boost on your defenders get a hand on more passes; a rushed throw is a little off.
   // Good hands hold on in a crowd; a good defender gets closer to the ball; a strong arm is less bothered by the rush.
   const qb = P.off[0], arm = (qb.ab || AVG).arm - 3;
-  const d = sep - (near.human ? 0.3 + HUSTLE.hands * g.boost.pep : 0) - (b.hurried ? Math.max(0.3, 0.9 - arm * 0.25) : 0) + ((o.ab || AVG).hands - 3) * 0.3 - ((near.ab || AVG).def - 3) * 0.25, r = R();
+  const d = sep - (near.mine && boosted(g) ? HUSTLE.hands : 0) - (b.hurried ? Math.max(0.3, 0.9 - arm * 0.25) : 0) + ((o.ab || AVG).hands - 3) * 0.3 - ((near.ab || AVG).def - 3) * 0.25, r = R();
   let out = "catch";
   if (b.short) out = "long";
   else if (b.fire) out = "catch";
@@ -795,7 +803,7 @@ function runCarrier(g, fast = 1) {
   if (c.x < 0.3 || c.x > FIELD.W - 0.3) return finish(g, "down", "out");
   const turbo = P.tRun < P.fx.turbo;
   for (const d of P.def) {
-    if (down(P, d) || dist(d, c) >= reach(P, d, g.boost.pep)) continue;
+    if (down(P, d) || dist(d, c) >= reach(P, d, boosted(g))) continue;
     // Turbo: nobody can pull her flag. A defender who gets to her bounces off and falls down.
     if (turbo) { d.stun = P.t + FX.stun; P.fx.knocked = (P.fx.knocked || 0) + 1; continue; }
     P.puller = d; return finish(g, "down", "flag");

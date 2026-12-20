@@ -22,7 +22,8 @@ export function createView(cv, opt = {}) {
   const cam = { x: 15, y: -17 }, parts = [], confetti = [], ghosts = [];
   let banner = null, call = null;
   // Special moves: the comic panel on show, the move that has just landed, and a shake of the whole picture.
-  let cut = null, boost = null, ox = 0, oy = 0, pad = 0, padWant = 0, dots = 1;
+  let cut = null, boost = null, ox = 0, oy = 0, pad = 0, padWant = 0, dots = 1, topPad = 0;
+  let pop = null; // the team boost going off: { at }. The play holds still for the first POP_HOLD seconds of it.
   const shaking = { until: 0, secs: 1, amp: 0 };
   const calm = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const tiles = {};
@@ -302,15 +303,25 @@ export function createView(cv, opt = {}) {
       const dashing = live && p === fx.dasher && P.t < fx.dash, turbo = live && p === P.carrier && P.tRun < fx.turbo;
       if ((dashing || turbo) && (!ghosts.length || t - ghosts[ghosts.length - 1].at > 0.045)) ghosts.push({ img, x: e.x, y: e.y, mirror: st.mirror, at: t, alpha: 0.5 });
       if (turbo || dashing) { c.fillStyle = (turbo ? "rgba(255,214,46," : "rgba(90,210,255,") + (0.4 + 0.15 * Math.sin(t * 30)) + ")"; c.beginPath(); c.ellipse(sx, sy, s * 2.1, s * 0.85, 0, 0, 7); c.fill(); }
-      // Team boost: every one of your players glows green and throws sparks. Your taps light up whoever they are speeding up.
-      const mine = us ? (P.phase === "run" ? p === P.carrier : e.offense) : p.human; // who your taps are speeding up right now
-      const boosted = live && e.mine && g.boost.left > 0, pep = live && mine && g.boost.pep > 0.05;
-      if (boosted || pep) { c.fillStyle = "rgba(141,255,106," + (boosted ? 0.34 + 0.12 * Math.sin(t * 24 + (p.i || 0)) : 0.3 * g.boost.pep) + ")"; c.beginPath(); c.ellipse(sx, sy, s * 1.8, s * 0.72, 0, 0, 7); c.fill(); }
-      if (boosted && hash(Math.floor(t * 60), p.i || 0, e.offense ? 1 : 2) < 0.35) spark(e.x + (hash(t, 5) - 0.5) * 1.2, e.y, 0.4 + hash(t, 6) * 1.8, hash(t, 7) < 0.5 ? LIME : "#ffffff", 0.45, 1.2, 0.3);
+      // Team boost: every one of your players stands in a green glow and throws sparks for as long as it
+      // lasts, and a ring bursts out from under her feet at the moment it goes off. Nobody glows before that:
+      // until the bar is full a tap changes nobody's speed.
+      const boosted = live && e.mine && g.boost.left > 0;
+      if (boosted) {
+        c.fillStyle = "rgba(141,255,106," + (0.4 + 0.14 * Math.sin(t * 24 + (p.i || 0))) + ")"; c.beginPath(); c.ellipse(sx, sy, s * 1.9, s * 0.76, 0, 0, 7); c.fill();
+        const u = pop ? (t - pop.at) / 0.6 : 1;
+        if (u >= 0 && u < 1) { c.strokeStyle = "rgba(217,255,122," + (1 - u) + ")"; c.lineWidth = 3; c.beginPath(); c.ellipse(sx, sy, s * (1.4 + 4 * u), s * (0.56 + 1.6 * u), 0, 0, 7); c.stroke(); }
+        if (!held(g) && hash(Math.floor(t * 60), p.i || 0, e.offense ? 1 : 2) < 0.35) spark(e.x + (hash(t, 5) - 0.5) * 1.2, e.y, 0.4 + hash(t, 6) * 1.8, hash(t, 7) < 0.5 ? LIME : "#ffffff", 0.45, 1.2, 0.3);
+      }
       if (turbo) for (let n = 0; n < 2; n++) spark(e.x + (hash(t, n) - 0.5) * 1.4, e.y - 0.4, 0.3 + hash(t, n + 4) * 1.6, n ? "#ffffff" : GOLD, 0.55, 0.4, 0.34);
       if (dashing && hash(Math.floor(t * 60)) < 0.8) spark(e.x, e.y, 1.2, "#8fe3ff", 0.45, 0.2, 0.3);
       billboard(img, e.x, e.y, 0, (TALL * A.SPR.h) / A.SPR.tall, st.mirror);
       const head = sy - s * TALL;
+      // Team boost: two green arrows over her head, pointing the way she is going faster: up.
+      if (boosted) {
+        const ax = Math.round(sx), ay = Math.round(head - 21 - ((t * 14 + (p.i || 0) * 2) % 5));
+        for (const [col, o] of [[NAVY, 1], [LIME, 0]]) { c.fillStyle = col; for (const dy of [0, 5]) for (let k = 0; k < 4; k++) { c.fillRect(ax - k - o, ay + dy + k - o, 1 + o * 2, 2 + o * 2); c.fillRect(ax + k - o, ay + dy + k - o, 1 + o * 2, 2 + o * 2); } }
+      }
       // Freeze: the receivers are iced over.
       if (live && p.route && P.t >= fx.freezeFrom && P.t < fx.freeze && P.phase !== "run") {
         c.fillStyle = "rgba(160,225,255,.5)"; c.fillRect(sx - s * 1.1, head - 2, s * 2.2, s * TALL + 3);
@@ -361,10 +372,10 @@ export function createView(cv, opt = {}) {
   // ---- Sparks and confetti ----
   function spark(x, y, z, col, life = 0.5, rise = 0.6, size = 0.28) { if (parts.length < 400) parts.push({ x, y, z, vx: (Math.random() - 0.5) * 1.6, vy: (Math.random() - 0.5) * 1.6, vz: rise + Math.random(), col, life, max: life, size }); }
   // A burst at a spot on the field (engine coordinates): "catch", "flag", "ice", "fire", "boom", and "pep"
-  // (a few green sparks off your own player for every boost tap).
+  // (green sparks off each of your players when the team boost goes off).
   function burst(kind, p, col) {
     if (!p) return;
-    const [x, y] = tv(p), n = kind === "boom" ? 26 : kind === "pep" ? 5 : 12, cols = { catch: ["#ffffff", GOLD], flag: [col || "#ff4d43", "#ffffff"], ice: ["#dff5ff", "#9bdcff"], fire: ["#ff9b2f", "#ffd23f", "#ff5a1f"], boom: [GOLD, "#ffffff", "#7db4ff"], pep: [LIME, "#ffffff", "#d9ff7a"] }[kind] || ["#ffffff"];
+    const [x, y] = tv(p), n = kind === "boom" ? 26 : 12, cols = { catch: ["#ffffff", GOLD], flag: [col || "#ff4d43", "#ffffff"], ice: ["#dff5ff", "#9bdcff"], fire: ["#ff9b2f", "#ffd23f", "#ff5a1f"], boom: [GOLD, "#ffffff", "#7db4ff"], pep: [LIME, "#ffffff", "#d9ff7a"] }[kind] || ["#ffffff"];
     for (let k = 0; k < n; k++) parts.push({ x, y, z: 1.6, vx: (Math.random() - 0.5) * 9, vy: (Math.random() - 0.5) * 9, vz: 2 + Math.random() * 6, col: cols[k % cols.length], life: 0.7, max: 0.7, size: 0.32, grav: 14 });
   }
   function party() { for (let k = 0; k < 70; k++) confetti.push({ x: Math.random() * LW, y: -Math.random() * 60, vx: (Math.random() - 0.5) * 20, vy: 50 + Math.random() * 60, col: [GOLD, "#2b63c9", "#ffffff", "#7db4ff"][k % 4], life: 2.6 }); }
@@ -409,7 +420,7 @@ export function createView(cv, opt = {}) {
     if (live && P.carrier && P.phase === "run" && P.tRun < fx.turbo) { glowEdges("255,214,46", 0.34); streaks("#ffe27a", flip ? -1 : 1); }
     if (live && fx.dasher && P.t < fx.dash) { glowEdges("60,200,255", 0.34); streaks("#8fe3ff", fx.dasher.human ? 1 : -1); }
     // Team boost: green at the edges and the field rushing by, for as long as it lasts.
-    if (live && g.boost.left > 0) { glowEdges("141,255,106", 0.26 + 0.08 * Math.sin(t * 16)); streaks("#b9ff9e", 1, 14); }
+    if (live && g.boost.left > 0) { glowEdges("141,255,106", 0.34 + 0.1 * Math.sin(t * 16)); if (!held(g)) streaks("#b9ff9e", 1, 20); }
     // Freeze: the picture ices over and it snows.
     if (live && fx.freeze > 0 && P.t >= fx.freezeFrom && P.t < fx.freeze && P.phase !== "run") {
       c.fillStyle = "rgba(150,220,255,.2)"; c.fillRect(0, 0, LW, LH); glowEdges("225,246,255", 0.6);
@@ -509,6 +520,59 @@ export function createView(cv, opt = {}) {
     }
     flashOver(u);
   }
+  // The team boost going off. The bar is full, and this is the one moment nobody should miss: the play
+  // holds still for POP_HOLD seconds (main.js sees `cutting`), the screen flashes and dims, and TEAM BOOST!
+  // bangs onto a green starburst in the middle of it with EVERYONE IS FASTER underneath. Then the play goes
+  // on, faster, and the words shrink away to the top.
+  const POP_HOLD = 0.55, POP = 1.5, DEEP_GREEN = "#0b6b2a";
+  const held = (g) => !!pop && t - pop.at < POP_HOLD && g.mode === "live";
+  function boostPop() {
+    if (!pop) return;
+    const u = t - pop.at;
+    if (u >= POP || u < 0) { pop = null; return; }
+    const hold = u < POP_HOLD, out = hold ? 0 : Math.min(1, (u - POP_HOLD) / 0.3);
+    if (hold) { c.fillStyle = "rgba(4,8,20," + 0.5 * Math.min(1, u / 0.08) + ")"; c.fillRect(0, 0, LW, LH); }
+    else if (out < 1) { c.fillStyle = "rgba(4,8,20," + 0.5 * (1 - out) + ")"; c.fillRect(0, 0, LW, LH); }
+    const words = ["TEAM", "BOOST!"], longest = A.textWidth("BOOST!");
+    // As big as fits above the buttons that lie over the bottom of the field.
+    const room = LH - pad * dots;
+    let big = Math.max(2, Math.min(5, Math.floor((LW * 0.62) / longest)));
+    while (big > 2 && (9 * big * 1.25 + 6) * 2 + 40 > room * 0.92) big--;
+    const sc = hold ? big : Math.max(1, Math.round(big - (big - 1) * out));
+    const pulse = u < 0.12 ? (u / 0.12) * 1.2 : 1 + 0.2 * Math.max(0, 1 - (u - 0.12) / 0.1);
+    const cy0 = Math.min(LH * 0.4, room * 0.44), cy1 = Math.max(26, LH * 0.13 + 8), bx = Math.round(CX), by = Math.round(cy0 + (cy1 - cy0) * out);
+    if (out < 1) {
+      const rx = (longest * big * 0.72 + 10) * pulse * (1 - out), ry = (9 * big * 1.25 + 6) * pulse * (1 - out);
+      const burst = (dx, dy, fill, line) => {
+        c.beginPath();
+        for (let i = 0; i < 32; i++) { const a = (i / 32) * Math.PI * 2 + u * 0.7, r = i & 1 ? 0.76 + hash(i, 3) * 0.08 : 1 + hash(i, 5) * 0.24, px = bx + dx + Math.cos(a) * rx * r, py = by + dy + Math.sin(a) * ry * r; if (i) c.lineTo(px, py); else c.moveTo(px, py); }
+        c.closePath(); c.fillStyle = fill; c.fill(); if (line) { c.strokeStyle = INK; c.lineWidth = 2.5; c.lineJoin = "miter"; c.stroke(); }
+      };
+      burst(4, 5, "rgba(12,17,34,.55)", false); burst(0, 0, LIME, true);
+    }
+    if (u > 0.1) {
+      if (hold) {
+        const lh = 9 * sc, jx = u < 0.4 ? Math.round((hash(Math.floor(u * 60)) - 0.5) * 3) : 0;
+        words.forEach((w, i) => fat(w, bx + jx, Math.round(by - lh + i * lh + sc), sc, "#ffffff"));
+        // As big as fits between the boost bar and the far edge, in whole screen pixels.
+        const sub = "EVERYONE IS FASTER!", wide = LW - 2 * (34 * dots) - 16;
+        let n = 2 * K; while (n > K && A.textWidth(sub, n / K) > wide) n--;
+        const ssc = n / K, w = Math.round(A.textWidth(sub, ssc)) + 12, sy = Math.round(by + lh + 9 * big * 0.5 + 12);
+        c.fillStyle = INK; c.fillRect(Math.round(bx - w / 2) - 2, sy - 6, w + 4, Math.round(7 * ssc) + 12);
+        c.fillStyle = "#ffffff"; c.fillRect(Math.round(bx - w / 2), sy - 4, w, Math.round(7 * ssc) + 8);
+        A.pixText(c, sub, bx, sy, ssc, DEEP_GREEN);
+      } else {
+        // On its way out: one line, on a green strip near the top, until it has gone.
+        const str = "TEAM BOOST! EVERYONE IS FASTER", ssc = A.textWidth(str, 2) < LW - 20 ? 2 : 1, w = A.textWidth(str, ssc) + 16;
+        c.globalAlpha = Math.min(1, (POP - u) / 0.25);
+        c.fillStyle = INK; c.fillRect(Math.round(bx - w / 2) - 1, by - 5, w + 2, 7 * ssc + 10);
+        c.fillStyle = LIME; c.fillRect(Math.round(bx - w / 2), by - 4, w, 7 * ssc + 8);
+        A.pixText(c, str, bx, by, ssc, NAVY);
+        c.globalAlpha = 1;
+      }
+    }
+    if (!calm && u < 0.12) { c.fillStyle = "rgba(217,255,160," + 0.85 * (1 - u / 0.12) + ")"; c.fillRect(0, 0, LW, LH); }
+  }
   function flashOver(u) { if (!calm && u < 0.1) { c.fillStyle = "rgba(255,255,255," + 0.9 * (1 - u / 0.1) + ")"; c.fillRect(0, 0, LW, LH); } }
 
   // ---- Words over the picture ----
@@ -569,9 +633,9 @@ export function createView(cv, opt = {}) {
       }
     }
     // One line of help near the bottom, above the special move buttons.
-    if (S.hint && S.tips && !(banner && t < banner.until)) { const w = A.textWidth(S.hint, sm) + 10, y = 22; c.fillStyle = "rgba(8,22,51,.8)"; c.fillRect(Math.round((LW - w) / 2), y - 3, Math.round(w), Math.round(7 * sm) + 6); A.pixText(c, S.hint, LW / 2, y, sm, "#ffffff"); }
+    if (S.hint && S.tips && !(banner && t < banner.until) && !pop) { const w = A.textWidth(S.hint, sm) + 10, y = 22 + Math.round(topPad * dots); c.fillStyle = "rgba(8,22,51,.8)"; c.fillRect(Math.round((LW - w) / 2), y - 3, Math.round(w), Math.round(7 * sm) + 6); A.pixText(c, S.hint, LW / 2, y, sm, "#ffffff"); }
     // The small call-out for a special move, and the big banner for the result of the play.
-    if (call && t < call.until) {
+    if (call && t < call.until && !pop) {
       const k = Math.min(1, (t - call.at) * 8), y = Math.round(LH * 0.13), sc = A.textWidth(call.text, 2) < LW - 20 ? 2 : 1, w = A.textWidth(call.text, sc) + 16;
       c.fillStyle = call.col; c.fillRect(Math.round(LW / 2 - (w / 2) * k), y - 4, Math.round(w * k), 7 * sc + 8);
       if (k === 1) A.pixText(c, call.text, LW / 2, y, sc, NAVY);
@@ -606,19 +670,23 @@ export function createView(cv, opt = {}) {
     if (boost && t - boost.at > 3) boost = null;
     backdrop(); stands(g.mode === "live"); field(g); routes(g); players(g, S); effects(dt);
     c.setTransform(K, 0, 0, K, 0, 0);
-    drama(g); labels(g, S); comic();
+    drama(g); labels(g, S); boostPop(); comic();
   }
 
   return {
     resize, draw, ground, screen, nearestOnScreen, burst, party,
     banner(text, sub = "", col = "#ffffff", secs = 1.4) { banner = { text, sub, col, at: t, until: t + secs }; },
     callOut(text, col = GOLD, secs = 1) { call = { text, col, at: t, until: t + secs }; },
-    clear() { banner = null; call = null; boost = null; },
+    clear() { banner = null; call = null; boost = null; pop = null; },
+    // The team boost has just gone off: see boostPop().
+    teamBoost() { pop = { at: t }; call = null; if (!calm) { shaking.until = t + 0.35; shaking.secs = 0.35; shaking.amp = 4; } },
     // Start the comic panel for a special move: { id, mine, look, name, title }. It runs for CUT seconds.
     cutIn(o) { cut = { ...o, name: String(o.name || "").toUpperCase(), words: (String(o.title || "").toUpperCase() + "!").split(" "), at: t }; call = null; },
-    get cutting() { return !!cut; },
+    get cutting() { return !!cut || (!!pop && t - pop.at < POP_HOLD); },
     // How much of the bottom of the field is under the buttons, in page pixels.
     setPad(px) { padWant = Math.max(0, px || 0); },
+    // How much of the top right of the field is under the Target button, in page pixels: the line of help goes below it.
+    setTop(px) { topPad = Math.max(0, px || 0); },
     shake(secs = 0.35, amp = 3) { if (calm) return; shaking.until = t + secs; shaking.secs = secs; shaking.amp = amp; },
     cheer(secs = 2.5) { cheer = t + secs; },
     get size() { return { LW, LH, K }; },
