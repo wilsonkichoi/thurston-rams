@@ -26,7 +26,7 @@ const ORDER = ["X", "Y", "C", "Z"];
 const IDX = { C: 1, X: 2, Y: 3, Z: 4 };
 const GOLD = "#f2c81e";
 
-const S = { root: null, me: null, roster: [], board: null, g: null, qbId: "", tips: true, auto: true, key: "", hike: 0, down: false, paused: false, looks: null, lookKey: -1, hint: "", look: null, seed: 1, last: {}, cuts: [], cut: null, movesNew: true, five: [], guide: null, practiced: false, subSel: null, sheetRole: "" };
+const S = { root: null, me: null, roster: [], board: null, g: null, qbId: "", tips: true, auto: true, key: "", hike: 0, down: false, paused: false, looks: null, lookKey: -1, hint: "", look: null, seed: 1, last: {}, cuts: [], cut: null, movesNew: true, five: [], guide: null, practiced: false, subSel: null, slotSel: null, sheetRole: "" };
 S.tips = store("rams-drive-tips") !== "off";
 S.auto = store("rams-drive-auto") !== "off";
 S.movesNew = store("rams-drive-moves") !== "used"; // nobody on this phone has tried a special move yet
@@ -94,19 +94,28 @@ const fullName = (p) => p.first + (p.last ? " " + p.last : "");
 const abHtml = (a) => `<span class="abils">${E.ABILITY_IDS.map((k) => `<span title="${E.ABILITIES[k].name}: ${a[k]} of 5"><small>${E.ABILITIES[k].short}</small><u>${[1, 2, 3, 4, 5].map((n) => `<i${n <= a[k] ? ' class="on"' : ""}></i>`).join("")}</u></span>`).join("")}</span>`;
 // One player as a row: her spot, her name, what she is best at this game, and her four abilities.
 const playerRow = (p, attr, spot, on, off = false) => `<button type="button" class="pl" ${attr} aria-pressed="${on}"${off ? " disabled" : ""}><i class="pos">${spot}</i><span class="who"><b>${esc(fullName(p))}</b><small>${E.abilityLabel(p.a)}</small></span>${abHtml(p.a)}</button>`;
+// The five spots, in the engine's order: quarterback, center, then the receivers left, slot and right.
 const POS = ["QB", "C", "WR", "WR", "WR"];
+const POS_NAME = ["Quarterback", "Center", "Receiver, left", "Receiver, slot", "Receiver, right"];
+const LINE = [2, 3, 1, 4]; // how they stand on the line, left to right
 const teamSize = () => Math.min(5, S.roster.length);
-// Keep the five valid: you first, only people on the roster, and (fillUp) the empty spots given out by chance.
+// Keep the five valid. S.five has one entry per spot, a player's id or null for an empty spot. The quarterback
+// is who you play as. fillUp: the empty spots are given out by chance.
 function fixFive(fillUp) {
-  const ids = new Set(S.roster.map((p) => p.id));
-  S.five = [S.qbId, ...S.five.filter((id) => id !== S.qbId && ids.has(id))].filter(Boolean).slice(0, teamSize());
-  if (!fillUp) return;
-  const rest = S.roster.filter((p) => !S.five.includes(p.id)).map((p) => [Math.random(), p]).sort((a, b) => a[0] - b[0]);
-  while (S.five.length < teamSize() && rest.length) S.five.push(rest.pop()[1].id);
+  const ids = new Set(S.roster.map((p) => p.id)), n = teamSize(), seen = new Set([S.qbId]);
+  const five = Array.from({ length: n }, (_, i) => S.five[i] || null);
+  if (five.indexOf(S.qbId) > 0) five[five.indexOf(S.qbId)] = five[0]; // she swaps spots with the old quarterback
+  five[0] = S.qbId || null;
+  for (let i = 1; i < n; i++) { if (!ids.has(five[i]) || seen.has(five[i])) five[i] = null; else seen.add(five[i]); }
+  if (fillUp) {
+    const rest = S.roster.filter((p) => !seen.has(p.id)).map((p) => [Math.random(), p]).sort((x, y) => x[0] - y[0]);
+    for (let i = 0; i < n; i++) if (!five[i] && rest.length) five[i] = rest.pop()[1].id;
+  }
+  S.five = five;
 }
 
 function home() {
-  S.g = null; S.guide = null; Snd.musicStop();
+  S.g = null; S.guide = null; S.slotSel = null; Snd.musicStop();
   if (!S.roster.every((p) => p.a)) deal();
   fixFive(true);
   const opts = S.roster.map((p) => `<option value="${esc(p.id)}"${p.id === S.qbId ? " selected" : ""}>${esc(fullName(p))}</option>`).join("");
@@ -121,9 +130,10 @@ function home() {
       <div class="lookrow"><canvas id="look" width="240" height="162" aria-label="Your player"></canvas>
         <div class="lookpick">${pick("l-style", "Hair", A.STYLE_NAMES, S.look.style)}${pick("l-hair", "Hair colour", A.HAIR_NAMES, S.look.hair)}${pick("l-skin", "Skin tone", A.SKINS.map((_, i) => "Tone " + (i + 1)), S.look.skin)}</div></div>
       ${S.roster.length ? `<div class="teamhead"><h2>Your five</h2>${S.roster.length > 5 ? '<button type="button" class="ghost" id="shuffle">Pick for me</button>' : ""}</div>
-      <p class="quiet" id="team-note"></p>
+      <div class="lineup" id="lineup"></div>
+      <p class="team-note" id="team-note" role="status"></p>
       <div class="team" id="team"></div>
-      <p class="quiet">Abilities are dealt fresh for every game, and everyone gets the same total, so everybody has her turn to be the fast one. You can make substitutions during the game.</p>` : ""}
+      <p class="quiet">The quarterback is who you play as. Abilities are dealt fresh for every game, and everyone gets the same total, so everybody has her turn to be the fast one. You can make substitutions during the game.</p>` : ""}
       <button type="button" class="btn solid big" id="go">Play a game</button>
       <button type="button" class="btn big" id="showme">Show me how</button>
       <p class="quiet">Show me how is a short practice where Coach walks you through every tap. The game has music and sound. You can switch it off in the Menu.</p>
@@ -142,28 +152,55 @@ function home() {
     x.imageSmoothingEnabled = false; x.fillStyle = "#378c48"; x.fillRect(0, 0, 240, 162); x.fillStyle = "#3f9a4f"; x.fillRect(0, 0, 240, 81);
     [["front", "idle"], ["back", "qb"], ["side", "run"]].forEach(([v, p], i) => x.drawImage(A.player(look, v, p, 0), i * 80 - 20, 0, 120, 162));
   };
-  // Your five: you are the quarterback; tap teammates on and off.
+  // Your five. The five spots are drawn the way the team lines up; the players under them stay in roster
+  // order and only light up. Tap a spot and then a player to put her there (or another spot to swap the two).
+  // Tapping a player with no spot chosen puts her in the first empty spot, or takes her off.
+  const byId = (id) => S.roster.find((p) => p.id === id);
   const drawTeam = (msg = "") => {
-    const el = $("team"); if (!el) return;
-    const need = teamSize(), spot = (p) => S.five.indexOf(p.id);
-    const list = [...S.roster].sort((a, b) => (spot(a) < 0 ? 9 : spot(a)) - (spot(b) < 0 ? 9 : spot(b)));
-    el.innerHTML = list.map((p) => playerRow(p, `data-pl="${esc(p.id)}"`, spot(p) >= 0 ? POS[spot(p)] : "+", spot(p) >= 0)).join("");
-    $("team-note").textContent = msg || (S.roster.length <= 5 ? "Everyone plays. You are the quarterback." : S.five.length < need
-      ? `You are the quarterback. Tap ${need - S.five.length} more teammate${need - S.five.length > 1 ? "s" : ""}, or just play and the empty spots are filled for you.`
-      : "You are the quarterback. Tap one of your five to take her off, then tap someone else to bring her in.");
+    if (!$("team")) return;
+    const n = teamSize(), sel = S.slotSel, empty = S.five.filter((id) => !id).length;
+    const slot = (i) => {
+      const p = i < n ? byId(S.five[i]) : null;
+      return `<button type="button" class="slot${i === 0 ? " qb" : ""}" data-slot="${i}" aria-pressed="${sel === i}"${i < n ? "" : " disabled"} aria-label="${POS_NAME[i]}: ${p ? esc(p.first) : i < n ? "empty" : "a spare Ram"}"><i>${POS[i]}</i><b>${p ? esc(p.first) : i < n ? "Empty" : "Spare"}</b></button>`;
+    };
+    $("lineup").innerHTML = `<div class="line">${LINE.map(slot).join("")}</div><div class="back">${slot(0)}</div>`;
+    $("team").innerHTML = S.roster.map((p) => { const at = S.five.indexOf(p.id); return playerRow(p, `data-pl="${esc(p.id)}"`, at >= 0 ? POS[at] : "+", at >= 0); }).join("");
+    $("team-note").innerHTML = msg || (sel != null ? `Now tap who plays <b>${POS_NAME[sel]}</b>. Or tap another spot to swap the two.`
+      : empty ? `${empty} empty spot${empty > 1 ? "s" : ""}. Tap a player to add her, or just play and ${empty > 1 ? "they are" : "it is"} filled for you.`
+      : "Tap a spot, then a player, to choose who plays where.");
+  };
+  const setQb = () => { S.qbId = S.five[0]; store("rams-drive-qb", S.qbId); if (qb) qb.value = S.qbId; drawLook(); };
+  if ($("lineup")) $("lineup").onclick = (e) => {
+    const t = e.target.closest("[data-slot]"); if (!t) return;
+    const i = +t.dataset.slot, sel = S.slotSel;
+    Snd.unlock();
+    if (sel == null) S.slotSel = i;
+    else if (sel === i) S.slotSel = null;
+    else if ((i === 0 && !S.five[sel]) || (sel === 0 && !S.five[i])) { S.slotSel = i; return drawTeam("The quarterback's spot can't be left empty. Tap a player for it."); }
+    else { [S.five[sel], S.five[i]] = [S.five[i], S.five[sel]]; S.slotSel = null; setQb(); }
+    Snd.sfx("pick"); drawTeam();
   };
   if ($("team")) $("team").onclick = (e) => {
     const t = e.target.closest("[data-pl]"); if (!t) return;
-    const id = t.dataset.pl, at = S.five.indexOf(id);
+    const id = t.dataset.pl, at = S.five.indexOf(id), sel = S.slotSel;
     Snd.unlock();
-    if (id === S.qbId) return drawTeam("That is you, the quarterback. Change who you play as at the top.");
-    if (at >= 0) S.five.splice(at, 1);
-    else if (S.five.length < teamSize()) S.five.push(id);
-    else return drawTeam("Your five is full. Tap one of your five to take her off first.");
-    Snd.sfx("pick"); drawTeam();
+    if (sel != null) {
+      // Into the chosen spot. If she already had a spot, whoever was here takes it.
+      const was = S.five[sel];
+      if (at === 0 && !was) return drawTeam("She is your quarterback, and that spot can't be left empty. Tap the <b>QB</b> spot, then another player, first.");
+      if (at >= 0 && at !== sel) S.five[at] = was;
+      S.five[sel] = id; S.slotSel = null;
+    } else if (at === 0) return drawTeam("She is your quarterback. To change that, tap the <b>QB</b> spot, then another player.");
+    else if (at > 0) S.five[at] = null;
+    else {
+      const free = S.five.findIndex((x) => !x);
+      if (free < 0) return drawTeam("Your five is full. Tap a spot above, then tap her to put her in it.");
+      S.five[free] = id;
+    }
+    setQb(); Snd.sfx("pick"); drawTeam();
   };
-  if ($("shuffle")) $("shuffle").onclick = () => { S.five = []; fixFive(true); Snd.unlock(); Snd.sfx("pick"); drawTeam(); };
-  if (qb) qb.onchange = () => { S.qbId = qb.value; store("rams-drive-qb", S.qbId); fixFive(true); drawLook(); drawTeam(); };
+  if ($("shuffle")) $("shuffle").onclick = () => { S.five = [S.qbId]; S.slotSel = null; fixFive(true); Snd.unlock(); Snd.sfx("pick"); drawTeam(); };
+  if (qb) qb.onchange = () => { S.qbId = qb.value; store("rams-drive-qb", S.qbId); S.slotSel = null; fixFive(false); drawLook(); drawTeam(); };
   for (const k of ["style", "hair", "skin"]) $("l-" + k).onchange = (e) => { S.look[k] = +e.target.value; store("rams-drive-look", JSON.stringify(S.look)); drawLook(); };
   drawLook(); drawTeam();
   $("go").onclick = () => {

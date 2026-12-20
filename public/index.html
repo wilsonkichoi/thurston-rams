@@ -115,6 +115,7 @@ nav .links a:hover,nav .links a:focus-visible{background:#ffffff1f;outline:none}
 /* the game */
 .drive{background:linear-gradient(160deg,#081633 0,#0f2a5c 60%,#123a7a 100%);color:#fff;border-top:4px solid var(--gold)}
 .drive .wrap{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);gap:24px 56px;align-items:center}
+.drive-shot{grid-column:2;grid-row:1/span 2}
 .drive .kicker{margin:0 0 6px;color:var(--gold);font-weight:600;letter-spacing:.04em;text-transform:uppercase;font-size:14px}
 .drive h2{color:#fff}
 .drive p{color:#dbe5f7;font-size:18px;max-width:52ch;margin:14px 0 0}
@@ -124,24 +125,31 @@ nav .links a:hover,nav .links a:focus-visible{background:#ffffff1f;outline:none}
 .drive-shot:hover{transform:rotate(0) scale(1.02)}
 .drive-shot:focus-visible{outline:3px solid var(--gold);outline-offset:4px}
 .drive-shot img{display:block;width:100%;height:auto}
-@media(max-width:720px){.drive .wrap{grid-template-columns:1fr}.drive-shot{width:min(100%,300px)}}
+@media(max-width:720px){.drive .wrap{grid-template-columns:1fr}.drive-shot{width:min(100%,300px);grid-column:auto;grid-row:auto}}
 @media(prefers-reduced-motion:reduce){.drive-shot{transform:none;transition:none}}
 
-/* the game's leaderboard */
-.leaders .head{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;margin-bottom:18px}
-.lb-table{width:100%;max-width:860px;border-collapse:collapse;font-variant-numeric:tabular-nums}
-.lb-table th{font-weight:600;font-size:13px;color:var(--mute);text-align:right;padding:6px 10px;border-bottom:3px solid var(--blue)}
+/* the game's leaderboard, inside the game's section */
+.dboard{background:#06122b99;border:1px solid #ffffff26;border-radius:16px;padding:14px 16px 12px;max-width:620px}
+.lb-head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;margin-bottom:6px}
+.dboard h3{font-size:26px;font-weight:800;color:var(--gold)}
+.lb-sort{display:flex;gap:4px;background:#ffffff14;border-radius:999px;padding:3px}
+.lb-sort button{font:600 14px Barlow,sans-serif;min-height:34px;padding:0 14px;border-radius:999px;border:0;background:none;color:#dbe5f7;cursor:pointer}
+.lb-sort button[aria-pressed=true]{background:var(--gold);color:#0f1a2e}
+.lb-sort button:focus-visible,.lb-more:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.lb-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.lb-table th{font-weight:600;font-size:12.5px;color:#a9b6cf;text-align:right;padding:4px 8px;border-bottom:1px solid #ffffff40}
 .lb-table th:nth-child(2){text-align:left}
-.lb-table td{padding:12px 10px;border-bottom:1px solid var(--line);text-align:right;font-size:17px}
-.lb-table td:first-child{width:44px;text-align:center;font:800 24px/1 "Barlow Condensed",sans-serif;color:var(--mute)}
+.lb-table td{padding:7px 8px;border-bottom:1px solid #ffffff1f;text-align:right;font-size:16px;color:#fff}
+.lb-table td:first-child{width:30px;text-align:center;font:800 20px/1 "Barlow Condensed",sans-serif;color:#a9b6cf}
 .lb-table td:nth-child(2){text-align:left;font-weight:600;overflow-wrap:anywhere}
-.lb-table tr:nth-child(1) td:first-child{color:#b88a00}
-.lb-table tr.you td{background:var(--soft)}
-.lb-table .hid{color:var(--mute);font-weight:500}
+.lb-table tr:nth-child(1) td:first-child{color:var(--gold)}
+.lb-table tr.you td{background:#ffffff14}
+.lb-table .hid{color:#a9b6cf;font-weight:500}
 .lb-table i{font-style:normal;font-size:12px;font-weight:600;background:var(--gold);color:#0f1a2e;border-radius:6px;padding:1px 7px;margin-left:6px}
-.lb-table b{font:800 22px/1 "Barlow Condensed",sans-serif}
-.leaders .tools{margin-top:18px}
-@media(max-width:560px){.lb-table th,.lb-table td{padding-inline:6px}.lb-table td{font-size:15px}.lb-table .opt{display:none}}
+.lb-table b{font:800 20px/1 "Barlow Condensed",sans-serif;color:var(--gold)}
+.drive .lb-note{margin:8px 0 0;font-size:13px;color:#a9b6cf;max-width:none}
+.lb-more{background:none;border:0;color:#fff;font:600 14px Barlow,sans-serif;text-decoration:underline;cursor:pointer;min-height:40px;padding:0 4px}
+@media(max-width:420px){.dboard{padding:12px 10px 10px}.lb-table th,.lb-table td{padding-inline:5px}.lb-table td{font-size:15px}}
 
 /* player profile */
 .profile[hidden],.main[hidden]{display:none}
@@ -372,20 +380,12 @@ footer p{margin:0;flex:1 1 260px}
       <p class="drive-who" id="drive-who">Anyone can play, no sign-in needed. Rams families who sign in play with our own squad and get on the leaderboard.</p>
       <div class="tools"><a class="btn solid" href="/play">Play Rams Drive</a></div>
     </div>
-    <a class="drive-shot" href="/play" aria-label="Play Rams Drive"><img src="drive-shot.jpg" width="390" height="545" alt="Rams Drive on a phone: the Rams offense lined up on a pixel-art field with a crowd in the stands, and the special move buttons glowing gold"></a>
-  </div>
-</section>
-
-<section class="band leaders main" id="leaders">
-  <div class="wrap">
-    <div class="head">
-      <div>
-        <h2>Leaderboard</h2>
-        <p class="note" style="margin:6px 0 0" id="board-note">Rams Drive, our flag football game.</p>
-      </div>
-      <div class="toggle" id="board-sort"><button type="button" data-sort="wins" aria-pressed="true">Most wins</button><button type="button" data-sort="points" aria-pressed="false">Top scorers</button></div>
+    <div class="dboard" id="leaders">
+      <div class="lb-head"><h3>Leaderboard</h3>
+        <div class="lb-sort" id="board-sort" hidden><button type="button" data-sort="wins" aria-pressed="true">Most wins</button><button type="button" data-sort="points" aria-pressed="false">Top scorers</button></div></div>
+      <div id="board"><p class="lb-note">Loading…</p></div>
     </div>
-    <div id="board"><p class="empty">Loading…</p></div>
+    <a class="drive-shot" href="/play" aria-label="Play Rams Drive"><img src="drive-shot.jpg" width="390" height="545" alt="Rams Drive on a phone: the Rams offense lined up on a pixel-art field with a crowd in the stands, and the special move buttons glowing gold"></a>
   </div>
 </section>
 

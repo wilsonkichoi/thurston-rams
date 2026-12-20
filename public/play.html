@@ -177,6 +177,20 @@ button{font:inherit;color:inherit}
 .routes button[aria-pressed=true]{border-color:var(--gold)}
 /* your five, abilities, substitutions */
 .teamhead{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
+/* the five spots, drawn the way the team lines up: receivers and center on the line, quarterback behind */
+.lineup{display:grid;gap:6px;padding:10px 8px;border-radius:14px;border:1px solid var(--line);background:linear-gradient(#2f7a40,#276a37);position:relative}
+.lineup::before{content:"";position:absolute;left:8px;right:8px;top:calc(10px + 66px + 3px);border-top:2px dashed #ffffff66}
+.lineup .line{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.lineup .back{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.lineup .back .slot{grid-column:2/span 2}
+.slot{min-height:66px;border-radius:12px;border:2px solid #ffffff55;background:#081633e6;cursor:pointer;display:grid;align-content:center;justify-items:center;gap:3px;padding:4px 2px;line-height:1.1;position:relative}
+.slot i{font:700 10px/16px Silkscreen,"Barlow Condensed",sans-serif;font-style:normal;background:#ffffff26;color:#fff;border-radius:5px;padding:0 6px}
+.slot.qb i{background:var(--gold);color:#0f1a2e}
+.slot b{font-weight:600;font-size:14.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slot[aria-pressed=true]{border-color:#fff;background:#16346e;box-shadow:0 0 0 3px var(--gold),0 0 16px 3px #f2c81eb0}
+.slot[disabled]{opacity:.55;cursor:default}
+.team-note{margin:0;font-size:14.5px;color:var(--ink);min-height:2.7em}
+.team-note b{color:var(--gold);font-weight:600}
 .team{display:grid;gap:6px}
 .pl{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;align-items:center;text-align:left;min-height:54px;padding:5px 8px;border-radius:12px;border:2px solid var(--line);background:var(--bg);cursor:pointer;line-height:1.2}
 .pl .pos{font:700 10px/1.2 Silkscreen,"Barlow Condensed",sans-serif;font-style:normal;text-align:center;color:var(--mute);text-transform:uppercase}
