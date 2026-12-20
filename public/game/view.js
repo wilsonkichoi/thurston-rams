@@ -8,7 +8,7 @@ import * as E from "./engine.js";
 import * as A from "./art.js";
 
 export const COLOR = { X: "#4cc9ff", Y: "#ff9d42", C: "#f4f6fb", Z: "#ff78b9" };
-const GOLD = "#f2c81e", NAVY = "#081633";
+const GOLD = "#f2c81e", NAVY = "#081633", LIME = "#8dff6a";
 const W = E.FIELD.W, L = E.FIELD.L;
 // The camera: 16 yards up, 14 yards behind your own player (18 behind the line of scrimmage on offense),
 // tipped 35 degrees down. FIT is how many yards of field fill the screen from side to side at the line.
@@ -84,6 +84,8 @@ export function createView(cv, opt = {}) {
     } else {
       const me = P.def.find((d) => d.human) || P.def[3];
       fy = L - (g.mode === "call" ? me.y0 : me.y); fx = W - me.x;
+      // A pass thrown over your head: step back so that the spot where it comes down is in the picture.
+      if (P.phase === "air" || (P.phase === "done" && P.ball && !P.carrier)) fy = Math.min(fy, L - P.ball.to.y - 5);
       if (P.carrier) fy = Math.min(fy, L - P.carrier.y - 4);
       fy = Math.min(fy, L - P.los - 9);
     }
@@ -287,6 +289,10 @@ export function createView(cv, opt = {}) {
       const dashing = live && p === fx.dasher && P.t < fx.dash, turbo = live && p === P.carrier && P.tRun < fx.turbo;
       if ((dashing || turbo) && (!ghosts.length || t - ghosts[ghosts.length - 1].at > 0.045)) ghosts.push({ img, x: e.x, y: e.y, mirror: st.mirror, at: t, alpha: 0.5 });
       if (turbo || dashing) { c.fillStyle = (turbo ? "rgba(255,214,46," : "rgba(90,210,255,") + (0.4 + 0.15 * Math.sin(t * 30)) + ")"; c.beginPath(); c.ellipse(sx, sy, s * 2.1, s * 0.85, 0, 0, 7); c.fill(); }
+      // Team boost: every one of your players glows green and throws sparks. Your own taps light up your player.
+      const boosted = live && e.mine && g.boost.left > 0, pep = live && you && g.boost.pep > 0.05;
+      if (boosted || pep) { c.fillStyle = "rgba(141,255,106," + (boosted ? 0.34 + 0.12 * Math.sin(t * 24 + (p.i || 0)) : 0.3 * g.boost.pep) + ")"; c.beginPath(); c.ellipse(sx, sy, s * 1.8, s * 0.72, 0, 0, 7); c.fill(); }
+      if (boosted && hash(Math.floor(t * 60), p.i || 0, e.offense ? 1 : 2) < 0.35) spark(e.x + (hash(t, 5) - 0.5) * 1.2, e.y, 0.4 + hash(t, 6) * 1.8, hash(t, 7) < 0.5 ? LIME : "#ffffff", 0.45, 1.2, 0.3);
       if (turbo) for (let n = 0; n < 2; n++) spark(e.x + (hash(t, n) - 0.5) * 1.4, e.y - 0.4, 0.3 + hash(t, n + 4) * 1.6, n ? "#ffffff" : GOLD, 0.55, 0.4, 0.34);
       if (dashing && hash(Math.floor(t * 60)) < 0.8) spark(e.x, e.y, 1.2, "#8fe3ff", 0.45, 0.2, 0.3);
       billboard(img, e.x, e.y, 0, (TALL * A.SPR.h) / A.SPR.tall, st.mirror);
@@ -340,10 +346,11 @@ export function createView(cv, opt = {}) {
 
   // ---- Sparks and confetti ----
   function spark(x, y, z, col, life = 0.5, rise = 0.6, size = 0.28) { if (parts.length < 400) parts.push({ x, y, z, vx: (Math.random() - 0.5) * 1.6, vy: (Math.random() - 0.5) * 1.6, vz: rise + Math.random(), col, life, max: life, size }); }
-  // A burst at a spot on the field (engine coordinates): "catch", "flag", "ice", "fire", "boom".
+  // A burst at a spot on the field (engine coordinates): "catch", "flag", "ice", "fire", "boom", and "pep"
+  // (a few green sparks for a tap on the Boost button).
   function burst(kind, p, col) {
     if (!p) return;
-    const [x, y] = tv(p), n = kind === "boom" ? 26 : 12, cols = { catch: ["#ffffff", GOLD], flag: [col || "#ff4d43", "#ffffff"], ice: ["#dff5ff", "#9bdcff"], fire: ["#ff9b2f", "#ffd23f", "#ff5a1f"], boom: [GOLD, "#ffffff", "#7db4ff"] }[kind] || ["#ffffff"];
+    const [x, y] = tv(p), n = kind === "boom" ? 26 : kind === "pep" ? 5 : 12, cols = { catch: ["#ffffff", GOLD], flag: [col || "#ff4d43", "#ffffff"], ice: ["#dff5ff", "#9bdcff"], fire: ["#ff9b2f", "#ffd23f", "#ff5a1f"], boom: [GOLD, "#ffffff", "#7db4ff"], pep: [LIME, "#ffffff", "#d9ff7a"] }[kind] || ["#ffffff"];
     for (let k = 0; k < n; k++) parts.push({ x, y, z: 1.6, vx: (Math.random() - 0.5) * 9, vy: (Math.random() - 0.5) * 9, vz: 2 + Math.random() * 6, col: cols[k % cols.length], life: 0.7, max: 0.7, size: 0.32, grav: 14 });
   }
   function party() { for (let k = 0; k < 70; k++) confetti.push({ x: Math.random() * LW, y: -Math.random() * 60, vx: (Math.random() - 0.5) * 20, vy: 50 + Math.random() * 60, col: [GOLD, "#2b63c9", "#ffffff", "#7db4ff"][k % 4], life: 2.6 }); }
@@ -387,6 +394,8 @@ export function createView(cv, opt = {}) {
     // Turbo and Flag Dash: speed lines. The field rushes past the way she is running.
     if (live && P.carrier && P.phase === "run" && P.tRun < fx.turbo) { glowEdges("255,214,46", 0.34); streaks("#ffe27a", flip ? -1 : 1); }
     if (live && fx.dasher && P.t < fx.dash) { glowEdges("60,200,255", 0.34); streaks("#8fe3ff", fx.dasher.human ? 1 : -1); }
+    // Team boost: green at the edges and the field rushing by, for as long as it lasts.
+    if (live && g.boost.left > 0) { glowEdges("141,255,106", 0.26 + 0.08 * Math.sin(t * 16)); streaks("#b9ff9e", 1, 14); }
     // Freeze: the picture ices over and it snows.
     if (live && fx.freeze > 0 && P.t >= fx.freezeFrom && P.t < fx.freeze && P.phase !== "run") {
       c.fillStyle = "rgba(150,220,255,.2)"; c.fillRect(0, 0, LW, LH); glowEdges("225,246,255", 0.6);
@@ -495,6 +504,13 @@ export function createView(cv, opt = {}) {
     c.fillStyle = col; c.fillRect(x - w / 2, y, w, 11);
     A.pixText(c, str, x, y + 2, 1, ink);
   }
+  // A small gold star, drawn dot by dot.
+  const STAR = ["0001000", "0001000", "1111111", "0111110", "0011100", "0110110", "0100010"];
+  function star(x, y) {
+    x = Math.round(x) - 3; y = Math.round(y);
+    c.fillStyle = NAVY; c.fillRect(x - 1, y - 1, 9, 9);
+    c.fillStyle = GOLD; STAR.forEach((row, j) => { for (let i = 0; i < 7; i++) if (row[i] === "1") c.fillRect(x + i, y + j, 1, 1); });
+  }
   function labels(g, S) {
     const P = g.play, us = g.poss === "us", live = g.mode === "live", on = (sy) => sy > 14 && sy < LH - 6, DIM = "rgba(8,22,51,.75)";
     const at = (p) => { const [sx, sy, s] = proj(...tv(p)); return [sx, sy, sy - s * TALL, s]; };
@@ -512,6 +528,8 @@ export function createView(cv, opt = {}) {
         // Her name under her feet before the snap; a small arrow over her head once the ball is live.
         if (g.mode === "call") { if (o.role === "C") tagBox(who.first.slice(0, 8), sx + s * 1.5 + A.textWidth(who.first.slice(0, 8)) / 2 + 3, sy - s * 1.6, col); else tagBox(who.first.slice(0, 8), sx, sy + s * 0.55 + (o.role === "Y" ? 12 : 0), col); }
         else if (o.role !== "QB" && P.phase !== "run" && P.phase !== "done") { c.fillStyle = NAVY; c.fillRect(Math.round(sx) - 4, Math.round(head) - 9, 9, 6); c.fillStyle = col; for (let k = 0; k < 4; k++) c.fillRect(Math.round(sx) - 3 + k, Math.round(head) - 8 + k, 7 - k * 2, 1); }
+        // The receiver you told your quarterback to throw to wears a gold star over her head.
+        if (o.role === g.target && (g.mode === "call" || P.phase === "pocket")) star(sx, head - (g.mode === "call" ? 12 : 21) + Math.round(Math.sin(t * 6) * 1.5));
       });
       // The coach's read on each defender.
       if (S.tips && g.mode === "call") for (const d of P.def) {
