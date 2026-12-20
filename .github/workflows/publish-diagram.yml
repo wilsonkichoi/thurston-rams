@@ -1,0 +1,66 @@
+name: Publish diagram
+
+# Copies docs/architecture.html to the owner's GitHub Pages repo
+# (wilsonkichoi/wilsonkichoi.github.io, file rams-architecture.html) whenever
+# the diagram changes on main. See docs/DIAGRAM.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/architecture.html
+  workflow_dispatch: # the "Run workflow" button on the Actions tab
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-diagram
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    # The token lives in this environment, which only the main branch may use,
+    # so a workflow on any other branch cannot read it.
+    environment: pages-diagram
+    steps:
+      # Actions pinned to exact commits (tags can be moved; a commit can't).
+      - name: Check out this repo
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check out the Pages repo
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: wilsonkichoi/wilsonkichoi.github.io
+          token: ${{ secrets.PAGES_DEPLOY_PAT }}
+          path: pages-repo
+
+      - name: Copy the diagram over and push only if it changed
+        run: |
+          set -euo pipefail
+          src=docs/architecture.html
+          name=rams-architecture.html
+
+          # Never publish a missing, empty or cut-off file.
+          if [ ! -s "$src" ] || ! grep -qi '</html>' "$src"; then
+            echo "::error::$src is missing or does not look like a whole HTML page. Nothing was published."
+            exit 1
+          fi
+
+          cp "$src" "pages-repo/$name"
+          cd pages-repo
+          if git diff --quiet -- "$name"; then
+            echo "The published copy is already up to date. Nothing to push."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- "$name"
+          git commit -m "Sync Rams architecture diagram from thurston-rams@${GITHUB_SHA::7}"
+          # Another deploy to the Pages repo may have pushed in the meantime.
+          git pull --rebase
+          git push

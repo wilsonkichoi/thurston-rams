@@ -14,6 +14,7 @@ Team site for the Rams (Girls 6th–8th grade, Winter Flag 2027). The schedule a
 - `aws/cognito.yaml` – CloudFormation template for the Cognito user pool
 - `wrangler.jsonc` – Cloudflare setup (Worker, address, photo bucket, AI, Cognito values)
 - `.github/workflows/deploy.yml` – every push to `main` deploys
+- `.github/workflows/publish-diagram.yml` – publishes `docs/architecture.html` to the Pages repo when it changes on `main`
 - `test/` – `node --test test/site.test.mjs` (also runs on every pull request)
 
 - `docs/` – [ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagrams) and `architecture.html` (the animated version)

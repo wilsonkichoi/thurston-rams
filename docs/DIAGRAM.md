@@ -13,14 +13,19 @@ Read this before changing [`architecture.html`](architecture.html). The picture 
 
 ## How the published copy is kept up to date
 
-The file in this repo is the only one to edit. A GitHub Action in the Pages repo (`.github/workflows/sync-rams-diagram.yml` in `wilsonkichoi/wilsonkichoi.github.io`) copies it over:
+The file in this repo is the only one to edit. A GitHub Action here, [`.github/workflows/publish-diagram.yml`](../.github/workflows/publish-diagram.yml), pushes it to the Pages repo:
 
-- Once a day it reads `docs/architecture.html` from the `main` branch here and, only if the file changed, commits it unchanged as `rams-architecture.html`. GitHub Pages then publishes it within a minute or two. So a change merged here shows on the published page by the next morning (Pacific time).
-- To publish sooner, open the Pages repo on GitHub, go to Actions, pick "Sync Rams architecture diagram" and press "Run workflow".
-- It needs no secrets or tokens, because this repo is public. If this repo is ever made private, the sync stops working and needs a new plan.
+- It runs when a push to `main` changes `docs/architecture.html`, and from the "Run workflow" button on this repo's Actions tab. Nothing runs on a schedule.
+- It copies the file unchanged to `rams-architecture.html` in `wilsonkichoi/wilsonkichoi.github.io` and pushes only if the file differs. GitHub Pages then publishes it within a minute or two.
 - It refuses to publish a missing or empty file, and the run fails instead.
-- GitHub switches off scheduled workflows in a public repo that has had no activity for 60 days. If the published page stops following this file, look at the Actions tab of the Pages repo and switch the workflow back on.
-- Anything edited directly in the Pages copy is overwritten by the next sync.
+- Anything edited directly in the Pages copy is overwritten by the next run.
+
+Writing to another repo needs a token. This is the one secret the diagram needs, and it is kept out of the repo:
+
+- The token is a GitHub fine-grained personal access token, limited to the `wilsonkichoi.github.io` repository, with "Contents: Read and write" and nothing else.
+- It is stored as the secret `PAGES_DEPLOY_PAT` in a GitHub environment named `pages-diagram`, not as a plain repository secret. The environment allows the `main` branch only, so a workflow on any other branch cannot read the token. Keep it that way: do not move the token to a repository secret, and do not add other branches to the environment.
+- Setting it up is a job for the owner (see "Steps only a human can do" in [`AGENTS.md`](../AGENTS.md)): repo Settings > Environments > New environment `pages-diagram` > Deployment branches and tags: "Selected branches and tags", add `main` > Environment secrets: add `PAGES_DEPLOY_PAT`.
+- When the token expires, the run fails with a red mark on the Actions tab and the published page stops following this file. Make a new token with the same limits and replace the secret.
 
 ## The idea
 
@@ -127,4 +132,4 @@ No automated test covers this file. Open it in a browser and:
 1. Click through every flow and every step. Each dot should start and stop at a box edge, and no label should be cut off.
 2. Look at it on a wide screen and at phone width (about 390px), in light and dark mode. On the phone the whole diagram must fit without sideways scrolling.
 3. Compare the wide-screen look with the version before your change. Anything you did not mean to change should look identical.
-4. After the change is merged and the sync has run (see "How the published copy is kept up to date"), open the published page and check it shows the change.
+4. After the change is merged, check that the "Publish diagram" run on the Actions tab is green, then open the published page and check it shows the change.
