@@ -17,7 +17,7 @@ Live at `https://thurston-rams.42init.workers.dev`.
 ## Hard rules
 
 1. **No kids' names or other family details in anything public.** That means nothing in `public/`, no docs, no code comments, no commit messages, no PR text, no test fixtures, no screenshots. The same goes for email addresses of coaches and families. The roster, the coach list and the invite list live in Cloudflare storage, not in the code, and are only sent to signed-in people who are allowed to see them. Use made-up names and `example.com` addresses in examples and tests.
-2. **No secrets in the repo.** There are none today and none are needed (see "Why it is built this way"). The Cognito pool id and client id in `wrangler.jsonc` are not secrets.
+2. **No secrets in the repo.** There are none today and the site needs none (see "Why it is built this way"). The only tokens are the ones the GitHub workflows use, and they live in GitHub's secrets. The Cognito pool id and client id in `wrangler.jsonc` are not secrets.
 3. **No passwords for users, ever, including the coach.** Sign-in is email address plus a 6-digit emailed code. The owner rejected the Cognito hosted sign-in page, password sign-up, and 8-digit codes.
 4. **Fail closed.** If sign-in is misconfigured, Squad and Photos stay shut. Do not add a bypass.
 5. **Every push to `main` deploys to the live site.** Work on a branch and open a pull request. Run the tests first.
@@ -31,7 +31,7 @@ Live at `https://thurston-rams.42init.workers.dev`.
 - Cloudflare Workers AI (binding `AI`) for the chatbot. Model name is the `CHAT_MODEL` var.
 - Cloudflare rate limit bindings: `CHAT_LIMIT` (8 a minute) and `AUTH_LIMIT` (5 a minute).
 - Amazon Cognito user pool in `us-east-1`, created by `aws/cognito.yaml` (CloudFormation stack `thurston-rams-login`).
-- GitHub Actions (`.github/workflows/deploy.yml`) runs `wrangler deploy` on every push to `main`. `.github/workflows/test.yml` runs the tests on every pull request and on every push to `main`. The deploy does not wait for the tests, so check them on the pull request before merging.
+- GitHub Actions (`.github/workflows/deploy.yml`) runs `wrangler deploy` on every push to `main`. `.github/workflows/test.yml` runs the tests on every pull request and on every push to `main`. The deploy does not wait for the tests, so check them on the pull request before merging. `.github/workflows/publish-diagram.yml` copies `docs/architecture.html` to the owner's GitHub Pages repo when that file changes on `main` (see `docs/DIAGRAM.md`).
 - Google Fonts for the lettering, loaded by the browser from `public/index.html` and `public/play.html`. It is the only thing a page loads from outside the site (the CSP in `src/index.js` allows nothing else).
 
 ## File map
@@ -170,6 +170,7 @@ AI tools working on this repo have had no AWS or Cloudflare credentials, and tha
 
 **GitHub:**
 - Merge pull requests. A merge is a production deploy.
+- Create or replace the token that publishes the diagram, and keep it in the `pages-deploy` environment, which only `main` may use (secret `PAGES_DEPLOY_PAT`; steps in `docs/DIAGRAM.md`). AI tools must never be given the token's value.
 
 ## Why it is built this way
 
@@ -179,7 +180,7 @@ AI tools working on this repo have had no AWS or Cloudflare credentials, and tha
 - **Roster and coach list in R2, not in the code.** The repo is meant to be safe to make public, and the coach can change the roster on the site without a deploy.
 - **Invite list in R2, sign-up left open in Cognito.** The Worker decides who gets a code and who gets in, so the coach manages access on the site without touching AWS.
 - **Cognito's built-in email sender.** It works without Amazon SES setup and is enough for one team.
-- **No secrets anywhere.** The app client is public (no client secret), tokens are verified with public keys, and Workers AI needs no API key. Nothing to leak or rotate except the deploy token in GitHub secrets.
+- **No secrets anywhere.** The app client is public (no client secret), tokens are verified with public keys, and Workers AI needs no API key. Nothing to leak or rotate except the two tokens in GitHub secrets: the Cloudflare deploy token, and the token that publishes the diagram to the Pages repo. The second one cannot touch the site or its data.
 - **Workers AI instead of a paid model API.** Free daily allowance (about 90 questions a day with the default model), nothing billed when it runs out.
 - **Confirm before saving a note.** The model only proposes; a member's click writes. This keeps a confused or manipulated model from changing the notes.
 - **No framework or dependencies.** The site is small and has to be easy for the next person to pick up.

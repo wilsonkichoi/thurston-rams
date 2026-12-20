@@ -8,8 +8,24 @@ Read this before changing [`architecture.html`](architecture.html). The picture 
 
 - One self-contained HTML file: inline CSS, inline script, inline SVG. No dependencies, no build step, no network requests.
 - It is not served by the Worker, so the site's CSP does not apply to it. That is why inline script is fine here and nowhere in `public/`.
-- A published copy lives at <https://wilsonkichoi.github.io/rams-architecture.html> (repo `wilsonkichoi/wilsonkichoi.github.io`, file `rams-architecture.html`). After a change here is merged, copy the file over unchanged.
+- A published copy lives at <https://wilsonkichoi.github.io/rams-architecture.html> (repo `wilsonkichoi/wilsonkichoi.github.io`, file `rams-architecture.html`). Do not edit that copy or copy the file over by hand. See "How the published copy is kept up to date".
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) tells the same story in static Mermaid diagrams with more detail. The two must not contradict each other.
+
+## How the published copy is kept up to date
+
+The file in this repo is the only one to edit. A GitHub Action here, [`.github/workflows/publish-diagram.yml`](../.github/workflows/publish-diagram.yml), pushes it to the Pages repo:
+
+- It runs when a push to `main` changes `docs/architecture.html`, and from the "Run workflow" button on this repo's Actions tab. Nothing runs on a schedule.
+- It copies the file unchanged to `rams-architecture.html` in `wilsonkichoi/wilsonkichoi.github.io` and pushes only if the file differs. GitHub Pages then publishes it within a minute or two.
+- It refuses to publish a missing or empty file, and the run fails instead.
+- Anything edited directly in the Pages copy is overwritten by the next run.
+
+Writing to another repo needs a token. This is the one secret the diagram needs, and it is kept out of the repo:
+
+- The token is a GitHub fine-grained personal access token, limited to the `wilsonkichoi.github.io` repository, with "Contents: Read and write" and nothing else.
+- It is stored as the secret `PAGES_DEPLOY_PAT` in a GitHub environment named `pages-deploy`, not as a plain repository secret. The environment allows the `main` branch only, so a workflow on any other branch cannot read the token. Keep it that way: do not move the token to a repository secret, and do not add other branches to the environment.
+- Setting it up is a job for the owner (see "Steps only a human can do" in [`AGENTS.md`](../AGENTS.md)): repo Settings > Environments > New environment `pages-deploy` > Deployment branches and tags: "Selected branches and tags", add `main` > Environment secrets: add `PAGES_DEPLOY_PAT`.
+- When the token expires, the run fails with a red mark on the Actions tab and the published page stops following this file. Make a new token with the same limits and replace the secret.
 
 ## The idea
 
@@ -116,3 +132,4 @@ No automated test covers this file. Open it in a browser and:
 1. Click through every flow and every step. Each dot should start and stop at a box edge, and no label should be cut off.
 2. Look at it on a wide screen and at phone width (about 390px), in light and dark mode. On the phone the whole diagram must fit without sideways scrolling.
 3. Compare the wide-screen look with the version before your change. Anything you did not mean to change should look identical.
+4. After the change is merged, check that the "Publish diagram" run on the Actions tab is green, then open the published page and check it shows the change.
