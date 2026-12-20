@@ -96,7 +96,7 @@ const SFX = {
   nogood: () => notes(sfxBus, [64, 60], 0.14, { vol: 0.12, type: "triangle" }),
   first: () => notes(sfxBus, [72, 79], 0.09, { vol: 0.12, type: "triangle" }),
   tick: () => tone(sfxBus, { f: 1200, dur: 0.04, vol: 0.09, type: "square" }),
-  // A tap on the Boost button: the note climbs as the team's bar fills (k from 0 to 1).
+  // A boost tap on the field: the note climbs as the team's bar fills (k from 0 to 1).
   hustle: (k = 0) => tone(sfxBus, { f: 392 * 2 ** k, f2: 392 * 2 ** k * 1.12, dur: 0.055, vol: 0.1, type: "square" }),
   // The bar is full: the whole team takes off.
   boost: () => { notes(sfxBus, [72, 76, 79, 84, 88], 0.06, { vol: 0.15, type: "square" }); tone(sfxBus, { f: 180, f2: 720, dur: 0.4, vol: 0.14, type: "sawtooth" }); cheer(0.16, 1.2); },
