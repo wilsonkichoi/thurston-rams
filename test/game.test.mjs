@@ -532,11 +532,12 @@ test("special moves are superpowers: Turbo can't be stopped, Fire Pass flattens 
   let knocked = -1;
   fired.go((g) => { if (g.play.phase === "run" && knocked < 0) knocked = g.play.fx.knocked || 0; });
   assert.ok(knocked >= 1, "the blast knocked her defender down");
-  // A Fire Pass reaches anywhere: no throw is too far for it.
-  const far = onePlay({ seed: 2, look: { press: false, shade: 0 }, deep: false, routes: { Z: "go" }, target: "Z", at: 2.6 });
+  // A Fire Pass flies further than a normal throw: this one would be too far without it.
+  const far = onePlay({ seed: 2, look: { press: false, shade: 0 }, deep: false, rush: false, routes: { Z: "go" }, target: "Z", at: 3.2 });
   E.useSpecial(far.g, "fire");
   far.go();
   assert.notEqual(far.g.result.how, "long");
+  assert.ok(far.g.play.ball.len > 24, `a throw of ${far.g.play.ball.len.toFixed(1)} yards`);
   // Pump Fake: everyone bites for 2 seconds, the rusher too.
   const pf = onePlay({ seed: 4, target: null });
   E.snap(pf.g);
@@ -545,6 +546,244 @@ test("special moves are superpowers: Turbo can't be stopped, Fire Pass flattens 
   const rusher = pf.g.play.def.find((d) => d.role === "R"), from = [rusher.x, rusher.y];
   for (let n = 0; n < 110; n++) E.tick(pf.g, E.STEP);
   assert.deepEqual([rusher.x, rusher.y], from, "the rusher stood still for almost 2 seconds");
+});
+
+test("nobody throws the length of the field: a pass that is too far comes down short, and the Visitors don't try one", () => {
+  // An average arm reaches 24 yards. Thrown later than that, the ball comes down short of her: incomplete.
+  const deep = onePlay({ seed: 2, look: { press: false, shade: 0 }, deep: false, rush: false, routes: { Z: "go" }, target: "Z", at: 3.6 });
+  deep.go();
+  assert.equal(deep.g.result.kind, "incomplete");
+  assert.equal(deep.g.result.how, "long");
+  assert.ok(Math.abs(deep.g.play.ball.len - 24) < 0.01, `the ball flew ${deep.g.play.ball.len.toFixed(1)} yards`);
+  assert.match(deep.g.result.ref, /Too far/);
+  // The same throw a little sooner is in reach.
+  const ok = onePlay({ seed: 2, look: { press: false, shade: 0 }, deep: false, rush: false, routes: { Z: "go" }, target: "Z", at: 2.2 });
+  E.snap(ok.g);
+  for (let n = 0; n < 90; n++) E.tick(ok.g, E.STEP);
+  assert.equal(E.inRange(ok.g, IDX.Z), true);
+  for (let n = 0; n < 180; n++) E.tick(ok.g, E.STEP);
+  assert.equal(E.inRange(ok.g, IDX.Z), false, "by now she has run out of reach");
+  // Not even a Fire Pass goes on for ever: a third further, and that is the longest ball in the game.
+  const fire = onePlay({ seed: 2, look: { press: false, shade: 0 }, deep: false, rush: false, routes: { Z: "go" }, target: "Z", at: 5.2 });
+  E.useSpecial(fire.g, "fire");
+  fire.go();
+  assert.equal(fire.g.result.how, "long");
+  assert.ok(Math.abs(fire.g.play.ball.len - 32) < 0.01, `the Fire Pass flew ${fire.g.play.ball.len.toFixed(1)} yards`);
+  // A strong arm throws further than a weak one.
+  const arm = (a) => { const g = E.createGame({ auto: false, seed: 2, roster: [{ id: "q", first: "Quinn", a: { speed: 3, arm: a, hands: 3, def: 3 } }], qbId: "q", five: ["q"] }); g.specials.them = NO_MOVES(); E.setDefense(g, { rush: false }); E.setRoute(g, "Z", "go"); E.snap(g); run(g, (g) => { if (g.play.phase === "pocket" && g.play.t >= 5.5) E.throwTo(g, IDX.Z); }); return g.play.ball.len; };
+  assert.ok(arm(5) - arm(1) > 11, `an arm of 5 reaches ${arm(5).toFixed(0)} yards, an arm of 1 reaches ${arm(1).toFixed(0)}`);
+  // Whole games: the Visitors' quarterback never throws past her reach, and no pass of theirs is caught further than that.
+  let longest = 0, throws = 0, away = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const g = E.createGame({ auto: true, seed, roster: SAMPLE_ROSTER, qbId: SAMPLE_ROSTER[0].id });
+    let guard = 0;
+    while (g.mode !== "over") {
+      assert.ok(guard++ < 400, "the game ends");
+      if (g.mode === "xp") { E.chooseXp(g, 1); continue; }
+      if (g.mode === "dead") { E.next(g); continue; }
+      const them = g.poss === "them";
+      E.snap(g);
+      let seen = false;
+      run(g, (g) => {
+        const P = g.play;
+        if (!them || P.phase !== "air" || seen) return;
+        seen = true; throws++;
+        if (P.ball.away) away++; else { longest = Math.max(longest, P.ball.len); assert.ok(P.ball.len <= (P.ball.fire ? 32 : 24) + 0.01, `seed ${seed}: a throw of ${P.ball.len.toFixed(1)} yards`); }
+      });
+      if (them && g.result.how === "long") assert.fail(`seed ${seed}: their quarterback threw one she could not reach`);
+    }
+  }
+  assert.ok(throws > 300 && longest > 15, `${throws} throws, the longest ${longest.toFixed(1)} yards`);
+});
+
+test("with nobody to throw to, a quarterback on her own throws the ball away: a down is gone, but it can't be intercepted", () => {
+  // The Safe plan's Auto QB will not throw into a crowd when the rusher gets to her.
+  const g = E.createGame({ auto: true, seed: 3 });
+  g.specials.them = NO_MOVES();
+  E.setDefense(g, { deep: true, rush: true, rushX: 15, looks: [{ press: true, shade: 0 }, { press: true, shade: 0 }, { press: true, shade: 0 }] });
+  E.setStyle(g, "safe");
+  E.snap(g);
+  // Put a defender on every receiver for the whole play.
+  run(g, (g) => { const P = g.play; if (P.phase === "pocket") for (const d of P.def) if (d.cover) { d.x = P.off[d.cover].x; d.y = P.off[d.cover].y + 0.3; } if (P.phase === "pocket") { const s = P.def.find((d) => d.role === "S"); s.x = P.off[1].x; s.y = P.off[1].y + 0.3; } });
+  assert.equal(g.result.kind, "incomplete");
+  assert.equal(g.result.how, "away");
+  assert.equal(g.result.title, "Thrown away");
+  assert.equal(g.stats.int, 0);
+  assert.equal(g.stats.att, 1, "it counts as a pass that was not caught");
+  assert.equal(g.drive.down, 2, "the down is used");
+  assert.equal(g.drive.los, E.FIELD.START, "the ball stays where it was");
+});
+
+test("Boost: every tap is a burst for your own player and fills the team's bar; a full bar makes the whole team faster for 4 seconds", () => {
+  const g = E.createGame({ auto: false, seed: 6 });
+  g.specials.them = NO_MOVES();
+  assert.equal(E.hustle(g), false, "nothing to boost before the snap");
+  assert.equal(g.boost.bar, 0);
+  E.practiceDrive(g, "them");
+  E.setRole(g, "safety");
+  E.snap(g);
+  const you = g.play.def.find((d) => d.human);
+  // How far your defender gets in a second: left alone, tapping, and with the team boost on.
+  const sprint = (tap, prep = () => {}) => {
+    const h = E.createGame({ auto: false, seed: 6 });
+    h.specials.them = NO_MOVES();
+    E.practiceDrive(h, "them"); E.setRole(h, "safety"); prep(h); E.snap(h);
+    const me = h.play.def.find((d) => d.human), mate = h.play.def.find((d) => d.role === "R"), from = me.y, mateFrom = mate.y;
+    h.input.move = { x: me.x, y: me.y - 20 };
+    for (let n = 0; n < 60 && h.mode === "live"; n++) { if (tap && n % 6 === 0) E.hustle(h); E.tick(h, E.STEP); }
+    return { me: from - me.y, mate: mateFrom - mate.y, h };
+  };
+  const plain = sprint(false), tapping = sprint(true), boosted = sprint(false, (h) => { h.boost.bar = 1; h.boost.left = E.HUSTLE.secs; });
+  assert.ok(tapping.me > plain.me * 1.1, `tapping: ${tapping.me.toFixed(2)} yards against ${plain.me.toFixed(2)}`);
+  assert.ok(Math.abs(tapping.mate - plain.mate) < 0.01, "your own taps are for your own player");
+  assert.ok(boosted.me > plain.me * 1.15 && boosted.mate > plain.mate * 1.15, `team boost: you ${boosted.me.toFixed(2)}, a teammate ${boosted.mate.toFixed(2)} against ${plain.mate.toFixed(2)}`);
+  // The bar: 24 taps fill it, and the tap that fills it starts the boost and says so.
+  for (let n = 0; n < E.HUSTLE.taps - 1; n++) assert.equal(E.hustle(g), true);
+  assert.ok(g.boost.bar > 0.95 && g.boost.bar < 1 && g.boost.left === 0, `one tap short: ${g.boost.bar.toFixed(3)}`);
+  assert.equal(g.events.some((e) => e.id === "boost"), false);
+  E.hustle(g);
+  assert.equal(g.boost.bar, 1);
+  assert.equal(g.boost.left, E.HUSTLE.secs);
+  assert.deepEqual(g.events.filter((e) => e.id === "boost"), [{ id: "boost", by: "us" }]);
+  // While it is on, more taps don't add to the bar. It runs down with the play and ends at empty.
+  E.hustle(g);
+  for (let n = 0; n < 60 && g.mode === "live"; n++) E.tick(g, E.STEP);
+  assert.ok(g.boost.left < E.HUSTLE.secs - 0.9 && g.boost.bar < 0.8, `a second in: ${g.boost.left.toFixed(2)} seconds left`);
+  assert.equal(g.events.filter((e) => e.id === "boost").length, 1, "one boost, said once");
+  // Your own burst fades in under a second if you stop tapping.
+  assert.equal(g.boost.pep, 0);
+  // The boost belongs to the game, not the play: what is left goes on into the next play.
+  g.boost.left = 2; g.boost.bar = 0.5;
+  run(g, (g) => { g.boost.left = Math.max(g.boost.left, 1); });
+  E.next(g);
+  assert.ok(g.boost.left > 0.9 && g.mode === "call", "still boosted at the next snap");
+  // The Visitors have no boost: on your offense it is your receivers and your runner who get faster.
+  const off = (boost) => { const { g } = onePlay({ seed: 4, routes: { X: "go" }, target: null }); if (boost) { g.boost.bar = 1; g.boost.left = 4; } E.snap(g); for (let n = 0; n < 60; n++) E.tick(g, E.STEP); return { x: g.play.off[IDX.X].y, d: g.play.def.find((d) => d.role === "R").y }; };
+  assert.ok(off(true).x - off(false).x > 1, "a boosted receiver is more than a yard further after one second");
+  assert.ok(Math.abs(off(true).d - off(false).d) < 0.01, "their rusher is no faster");
+  // A pass thrown to a boosted receiver still comes down where she is.
+  const { g: p } = onePlay({ seed: 4, look: { press: true, shade: 0 }, deep: false, routes: { X: "go" }, target: null });
+  p.boost.bar = 1; p.boost.left = 1.2; // it runs out while the ball is in the air
+  E.snap(p);
+  let land = null;
+  run(p, (p) => { const P = p.play; if (P.phase === "pocket" && P.t >= 1) E.throwTo(p, IDX.X); if (P.phase === "air") land = { to: P.ball.to, o: { x: P.off[IDX.X].x, y: P.off[IDX.X].y }, left: P.ball.T - P.ball.t }; });
+  assert.ok(land && land.left < 0.03 && Math.hypot(land.to.x - land.o.x, land.to.y - land.o.y) < 0.3, "the ball and the receiver arrive together");
+});
+
+test("pick a target before the snap: your quarterback throws to her as soon as she has made her cut, Auto QB or not, but never into a defender's hands", () => {
+  const { g } = onePlay({ seed: 5, look: { press: true, shade: 0 }, deep: false, routes: { X: "slant", Z: "corner" }, target: null });
+  assert.equal(E.setTarget(g, "Q"), false, "only a receiver");
+  assert.equal(E.setTarget(g, "Z"), true);
+  assert.equal(g.target, "Z");
+  E.snap(g);
+  let at = 0;
+  run(g, (g) => { if (g.play.phase === "air" && !at) at = g.play.t; });
+  assert.equal(g.play.target, IDX.Z, "the ball went to her");
+  assert.ok(at > 1.5 && at < 2, `thrown when she made her cut, 8 yards up the field: ${at.toFixed(2)} seconds`);
+  // The target stays for the next play, until you take it off. It can't be changed while the ball is live.
+  E.next(g);
+  assert.equal(g.target, "Z");
+  E.snap(g);
+  assert.equal(E.setTarget(g, null), false);
+  // Your own throw still wins: tap another receiver first and the ball goes there.
+  const mine = onePlay({ seed: 5, look: { press: true, shade: 0 }, deep: false, routes: { X: "slant", Z: "corner" }, target: "X", at: 0.9 });
+  E.setTarget(mine.g, "Z");
+  mine.go();
+  assert.equal(mine.g.play.target, IDX.X);
+  // With a rusher on top of her she gets it out to her target early, in a hurry.
+  const rushed = onePlay({ seed: 5, look: { press: true, shade: 0 }, deep: false, routes: { Z: "corner" }, target: null });
+  E.setTarget(rushed.g, "Z");
+  E.snap(rushed.g);
+  run(rushed.g, (g) => { const P = g.play, r = P.def.find((d) => d.role === "R"); if (P.phase === "pocket" && P.t > 0.8) { r.x = P.off[0].x + 2; r.y = P.off[0].y; } });
+  assert.equal(rushed.g.play.target, IDX.Z);
+  assert.equal(rushed.g.play.ball.hurried, true);
+  // A defender all over her target: your quarterback does not force it. Without Auto QB she holds the ball for you.
+  const smother = (g) => { const P = g.play; if (P.phase === "pocket") { const d = P.def.find((d) => d.cover === IDX.Z); d.x = P.off[IDX.Z].x; d.y = P.off[IDX.Z].y + 0.5; } };
+  const covered = onePlay({ seed: 5, look: { press: true, shade: 0 }, deep: false, rush: false, routes: { Z: "hitch" }, target: null });
+  E.setTarget(covered.g, "Z");
+  E.snap(covered.g);
+  run(covered.g, smother);
+  assert.equal(covered.g.result.kind, "clock", "she held it, and the 7 seconds ran out");
+  assert.equal(covered.g.stats.int, 0);
+  // With Auto QB on she looks for somebody else.
+  const other = onePlay({ seed: 5, look: { press: true, shade: 0 }, deep: false, rush: false, routes: { Z: "hitch" }, target: null });
+  E.setTarget(other.g, "Z"); E.setAuto(other.g, true);
+  E.snap(other.g);
+  run(other.g, smother);
+  assert.ok(other.g.play.ball && other.g.play.target !== IDX.Z, "the ball went to another receiver");
+  // No target, Auto QB off: she waits for you.
+  const wait = onePlay({ seed: 5, target: null });
+  wait.go();
+  assert.ok(["clock", "sack"].includes(wait.g.result.kind));
+  // On defense there is nobody to pick.
+  E.practiceDrive(wait.g, "them");
+  assert.equal(E.setTarget(wait.g, "X"), false);
+});
+
+test("the team plan: Safe, Balanced or Bold sets the whole team with one tap, on offense and on defense", () => {
+  assert.deepEqual(E.STYLE_IDS, ["safe", "balanced", "bold"]);
+  for (const id of E.STYLE_IDS) {
+    const st = E.STYLES[id];
+    assert.ok(st.name && st.o && st.d, id);
+    assert.deepEqual(Object.keys(st.routes), E.RECEIVERS);
+    for (const r of E.RECEIVERS) assert.ok(E.ROUTES[st.routes[r]] && (r !== "C" || E.CENTER_ROUTES.includes(st.routes[r])), `${id}: ${r} runs a route she can run`);
+  }
+  const g = E.createGame({ auto: true, seed: 8 });
+  assert.deepEqual(g.style, { o: "balanced", d: "balanced" });
+  assert.deepEqual(g.routes, E.STYLES.balanced.routes, "a new game starts on the balanced plan");
+  // Offense: the plan hands out all four routes, and you can still change one.
+  assert.equal(E.setStyle(g, "loud"), false);
+  assert.equal(E.setStyle(g, "bold"), true);
+  assert.deepEqual(g.routes, E.STYLES.bold.routes);
+  E.setRoute(g, "X", "hitch");
+  assert.equal(g.routes.X, "hitch");
+  assert.equal(g.style.o, "bold");
+  assert.equal(g.style.d, "balanced", "the defense has its own plan");
+  const stem = (id) => E.ROUTES[id].stem + (E.ROUTES[id].dir ? E.ROUTES[id].dir[1] * 10 : 0);
+  const depth = (id) => E.RECEIVERS.reduce((sum, r) => sum + stem(E.STYLES[id].routes[r]), 0);
+  assert.ok(depth("safe") < depth("balanced") && depth("balanced") < depth("bold"), "safe is the shortest set of routes and bold the deepest");
+  E.snap(g);
+  assert.equal(E.setStyle(g, "safe"), false, "not while the ball is live");
+  // Over many drives with Auto QB: Safe is caught most often and almost never intercepted, Bold gains the most a play.
+  const drives = (id) => {
+    let ints = 0, att = 0, comp = 0, yds = 0, plays = 0;
+    for (let seed = 1; seed <= 150; seed++) {
+      const g = E.createGame({ auto: true, seed });
+      g.specials.them = NO_MOVES();
+      for (let n = 0; n < 12; n++) {
+        E.setStyle(g, id); E.snap(g); run(g);
+        const r = g.result; plays++; yds += r.yards;
+        if (r.kind === "int") ints++;
+        if (r.kind !== "sack" && r.kind !== "clock") att++;
+        if (r.kind === "down" || r.kind === "td") comp++;
+        if (r.end) break;
+        E.next(g);
+      }
+    }
+    return { ints: ints / 150, comp: comp / att, ypp: yds / plays };
+  };
+  const safe = drives("safe"), bal = drives("balanced"), bold = drives("bold"), show = JSON.stringify({ safe, bal, bold });
+  assert.ok(safe.comp > 0.9 && safe.comp > bal.comp && bal.comp > bold.comp, `safe is caught most often: ${show}`);
+  assert.ok(safe.ints < 0.06 && safe.ints < bal.ints && bal.ints < bold.ints, `safe is intercepted least, bold most: ${show}`);
+  assert.ok(bold.ypp > bal.ypp && bal.ypp > safe.ypp, `bold gains the most a play: ${show}`);
+  // Defense: your teammates back off (safe) or play up close (bold); balanced leaves the call as it was.
+  const d = E.createGame({ auto: false, seed: 9 });
+  E.practiceDrive(d, "them");
+  const called = d.play.call.looks.map((l) => l.press);
+  const corners = () => d.play.def.filter((x) => x.role === "CB").map((x) => x.look.press);
+  assert.deepEqual(corners(), called);
+  E.setStyle(d, "safe");
+  assert.deepEqual(corners(), [false, false, false]);
+  assert.ok(d.play.def.filter((x) => x.role === "CB").every((x) => x.y - d.play.los === 7), "backed off: 7 yards deep");
+  E.setStyle(d, "bold");
+  assert.deepEqual(corners(), [true, true, true]);
+  assert.ok(d.play.def.filter((x) => x.role === "CB").every((x) => x.y - d.play.los === 1.5), "up close: a yard and a half off");
+  assert.deepEqual(d.style, { o: "balanced", d: "bold" });
+  E.snap(d); run(d); E.next(d);
+  if (d.poss === "them" && d.mode === "call") assert.deepEqual(corners(), [true, true, true], "the plan stays for the next play");
+  E.practiceDrive(d, "them");
+  E.setStyle(d, "balanced");
+  assert.deepEqual(corners(), d.play.call.looks.map((l) => l.press));
 });
 
 test("the Visitors use their special moves too, and say so", () => {

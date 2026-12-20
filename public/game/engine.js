@@ -26,9 +26,35 @@ const DEF = {
 };
 const ACCEL = 22;
 const PULL = 0.95; // how close a defender has to be to pull a flag
-const MAX_THROW = 32;
-// Auto QB: how much space a receiver needs before she throws, and how much she likes the deeper one.
-const AUTO = { open: 2.8, deep: 0.12 };
+// How far an average arm can throw, in yards. Each point of Arm adds or takes 3. A Fire Pass flies a third
+// further, and that is the longest ball in the game: nobody throws the length of the field.
+const MAX_THROW = 24, ARM_REACH = 3, FIRE_REACH = 4 / 3;
+
+// ---- Team plan ----
+// One tap sets the whole team, and there is one plan for offense and one for defense.
+// On offense it gives all four receivers their routes (you can still change any one of them afterwards)
+// and tells Auto QB how picky to be: open is how much space a receiver needs before she throws, deep is
+// how much she likes the deeper one, and risk is the least space she will throw into when she is out of
+// time (with less than that she throws the ball away: a down is gone, but it can't be intercepted). On defense it is where your teammates line up on their receivers.
+export const STYLES = {
+  safe: { name: "Safe", o: "Short, sure passes. Almost always caught and hard to intercept, but the gains are small.", d: "Your teammates back off, so nobody gets behind them. Short passes are open.",
+    routes: { C: "out", X: "drag", Y: "slant", Z: "hitch" }, open: 3.2, deep: 0, risk: 2 },
+  balanced: { name: "Balanced", o: "A mix of short and deep.", d: "Your teammates mix it up: some up close, some backed off.",
+    routes: { C: "drag", X: "slant", Y: "out", Z: "go" }, open: 2.8, deep: 0.12, risk: 0 },
+  bold: { name: "Bold", o: "Everybody goes deep. Big gains, but more passes are knocked down or intercepted.", d: "Your teammates play up close to take away the short pass. A fast receiver can get behind them.",
+    routes: { C: "go", X: "go", Y: "post", Z: "corner" }, open: 2.3, deep: 0.3, risk: 0 },
+};
+export const STYLE_IDS = Object.keys(STYLES);
+// The receiver you picked as your target gets the ball when she has this many yards of space around her
+// or more. That is less than Auto QB asks for, but your quarterback will not throw it into a defender's hands.
+export const TUNE = { target: 1.8 };
+
+// ---- Team boost ----
+// Tap the Boost button again and again while the ball is live. Every tap gives the player you are running
+// a little burst (pep, which fades in under a second) and fills the team's boost bar. When the bar is full
+// the whole team is faster for a few seconds, and then the bar starts again from empty.
+// taps: how many fill the bar. secs: how long the team boost lasts. team, pep: how much faster.
+export const HUSTLE = { taps: 24, secs: 4, team: 1.25, pep: 0.2, perTap: 0.4, fade: 1.6 };
 
 // ---- Special moves ----
 // Video-game extras on top of the real rules. Each team gets each move once a game.
@@ -36,7 +62,7 @@ const AUTO = { open: 2.8, deep: 0.12 };
 // They are meant to feel like superpowers: each one changes the play, not just nudges it.
 export const SPECIALS = {
   fire: { name: "Fire Pass", side: "o", when: "Before the throw: tap it, then throw",
-    what: "A flaming rocket of a pass. Nobody can intercept it or knock it down, it reaches anywhere on the field, and the blast knocks the defenders near the catch off their feet." },
+    what: "A flaming rocket of a pass. Nobody can intercept it or knock it down, it flies a third further than a normal throw, and the blast knocks the defenders near the catch off their feet." },
   pump: { name: "Pump Fake", side: "o", when: "After the snap, before the throw",
     what: "Fake the throw. Every defender bites, the rusher too, and stands still for 2 seconds." },
   turbo: { name: "Turbo", side: "o", when: "After the catch",
@@ -223,7 +249,10 @@ export function createGame({ seed = 1, roster = [], qbId = "", auto = true, five
     stats: { att: 0, comp: 0, yds: 0, td: 0, int: 0, sacked: 0, pulls: 0, sacks: 0, picks: 0, breakups: 0, plays: 0 },
     roster: roster.filter((p) => p && p.first).map((p) => ({ id: p.id, first: String(p.first), last: String(p.last || ""), n: p.n ?? null, a: cleanA(p.a) })),
     qbId, lineup: [], manual: false, auto: !!auto,
-    routes: { C: "drag", X: "slant", Y: "out", Z: "go" },
+    routes: { ...STYLES.balanced.routes },
+    style: { o: "balanced", d: "balanced" }, // the team plan, for offense and for defense
+    target: null, // the receiver you told your quarterback to throw to: "C", "X", "Y", "Z" or nobody
+    boost: { bar: 0, left: 0, pep: 0 }, // bar: 0 to 1. left: seconds of team boost still to go. pep: your own burst, 0 to 1
     role: "safety", // on defense: "safety" or "rush"
     mode: "call", poss: "us", drive: null, play: null, result: null, acc: 0,
     input: { move: null, steer: null, qb: null }, // where your finger is: your defender, your runner, your quarterback
@@ -320,7 +349,7 @@ function setupPlay(g) {
   const R = g.rand, us = g.poss === "us", y0 = g.drive.los;
   const off = ["QB", "C", "X", "Y", "Z"].map((role, i) => {
     const [x, dy, side] = SLOT[role];
-    return { role, i, x, y: y0 + dy, x0: x, y0: y0 + dy, vx: 0, vy: 0, side, route: null, path: null, mine: us };
+    return { role, i, x, y: y0 + dy, x0: x, y0: y0 + dy, vx: 0, vy: 0, side, route: null, path: null, mine: us, extra: 0 };
   });
   // The defense's call for this play.
   const call = { deep: R() < 0.6, rush: R() < 0.72, rushX: R() < 0.5 ? 12 : 18,
@@ -330,7 +359,7 @@ function setupPlay(g) {
     call.deep = true; call.rush = true;
     for (const o of off.slice(1)) o.route = pick(R, o.role === "C" ? CENTER_ROUTES : ROUTE_IDS);
   }
-  g.play = { t: 0, rt: 0, phase: "pre", los: y0, off, def: [], call, ball: null, target: -1, carrier: null, tRun: 0, cpu: null, sep: null, puller: null,
+  g.play = { t: 0, rt: 0, phase: "pre", los: y0, off, def: [], call, ball: null, target: -1, pick: 0, recvK: 1, carrier: null, tRun: 0, cpu: null, sep: null, puller: null,
     armed: { fire: false, read: false },
     // Special moves in effect: each is the time it ends. freezeFrom: when the freeze starts. read: the receiver shown.
     fx: { pump: 0, turbo: 0, dash: 0, dasher: null, freezeFrom: 0, freeze: 0, read: -1, jump: false },
@@ -345,8 +374,10 @@ function layoutDefense(g) {
   const P = g.play, us = g.poss === "us", y0 = P.los, call = P.call;
   const mk = (role, x, y, extra) => ({ role, x, y: Math.min(y, MAXY), vx: 0, vy: 0, mine: !us, human: false, ...extra });
   const def = [];
-  call.looks.forEach((look, k) => {
-    const o = P.off[k + 2];
+  // Your team plan on defense: everybody backs off (safe) or plays up close (bold).
+  const plan = us ? "balanced" : g.style.d;
+  call.looks.forEach((called, k) => {
+    const o = P.off[k + 2], look = plan === "balanced" ? called : { ...called, press: plan === "bold" };
     def.push(mk("CB", clamp(o.x + o.side * look.shade * 1.6, 0.8, 29.2), y0 + (look.press ? 1.5 : 7), { cover: k + 2, look, turned: look.press, li: k + 2, name: us ? "" : nameOf(g, k + 2) }));
   });
   const human = us ? "" : g.role === "rush" ? "R" : "S";
@@ -376,6 +407,34 @@ export function setRole(g, role) {
   layoutDefense(g);
 }
 export function setAuto(g, on) { g.auto = !!on; }
+// The team plan, for the side you are on right now. On offense it also hands out the routes.
+export function setStyle(g, id) {
+  if (g.mode !== "call" || !STYLES[id]) return false;
+  if (g.poss === "us") { g.style.o = id; g.routes = { ...STYLES[id].routes }; }
+  else { g.style.d = id; layoutDefense(g); }
+  return true;
+}
+// Pick who your quarterback throws to, before the snap: she throws as soon as that receiver has made her
+// cut. Tap a name yourself and the ball still goes where you say. role: "C", "X", "Y", "Z", or nothing for nobody.
+export function setTarget(g, role) {
+  if (g.mode !== "call" || g.poss !== "us" || (role && !RECEIVERS.includes(role))) return false;
+  g.target = role || null;
+  return true;
+}
+// Tap, tap, tap: a burst for your own player, and the team's boost bar fills. See HUSTLE.
+export function hustle(g) {
+  if (g.mode !== "live") return false;
+  const b = g.boost;
+  b.pep = Math.min(1, b.pep + HUSTLE.perTap);
+  if (b.left <= 0) {
+    b.bar = Math.min(1, b.bar + 1 / HUSTLE.taps);
+    if (b.bar > 1 - 1e-9) { b.bar = 1; b.left = HUSTLE.secs; g.events.push({ id: "boost", by: "us" }); }
+  }
+  return true;
+}
+// How much faster your team is right now, and the player you are running yourself.
+const teamK = (g) => (g.boost.left > 0 ? HUSTLE.team : 1);
+const pepK = (g) => 1 + HUSTLE.pep * g.boost.pep;
 export function snap(g) {
   if (g.mode !== "call") return;
   const P = g.play, us = g.poss === "us";
@@ -393,33 +452,61 @@ export function snap(g) {
   const theirs = g.specials.them, R = g.rand, roll = (id, chance) => theirs[id] > 0 && R() < chance;
   if (us) P.plan = { freezeAt: roll("freeze", 0.16) ? 0.3 + R() * 0.5 : null, dash: roll("dash", 0.3), read: roll("read", 0.16) };
   else P.plan = { pumpAt: roll("pump", 0.2) ? 0.6 + R() * 0.4 : null, fire: roll("fire", 0.2), turbo: roll("turbo", 0.3) };
+  P.pick = us && g.target ? RECEIVERS.indexOf(g.target) + 1 : 0;
   P.phase = "pocket";
   g.mode = "live";
   g.acc = 0;
 }
 const readTime = (o) => Math.max(0.9, cutAt(o.route) / (V.recv * spd(o)) + 0.3);
 
-// Throw to receiver i (1 = C, 2 = X, 3 = Y, 4 = Z). The ball leads her to where she will be.
-export function throwTo(g, i, hurried = false) {
-  const P = g.play;
-  if (g.mode !== "live" || P.phase !== "pocket" || P.t < 0.25 || !(i >= 1 && i <= 4)) return false;
-  const qb = P.off[0], o = P.off[i], us = g.poss === "us", team = us ? "us" : "them";
-  // Fire Pass: armed by you before the throw, or chosen by their quarterback.
-  const fire = g.specials[team].fire > 0 && (us ? P.armed.fire : !!P.plan.fire);
-  if (fire) { spend(g, team, "fire"); P.armed.fire = false; }
+// How far her quarterback can throw.
+const reachOf = (qb, fire) => (MAX_THROW + ((qb.ab || AVG).arm - 3) * ARM_REACH) * (fire ? FIRE_REACH : 1);
+// Would this throw be a Fire Pass? Armed by you before the throw, or chosen by their quarterback.
+const firing = (g) => { const us = g.poss === "us"; return g.specials[us ? "us" : "them"].fire > 0 && (us ? g.play.armed.fire : !!g.play.plan.fire); };
+// Where a throw to receiver i would go if it left now: the ball leads her to where she will be.
+function aim(g, i, fire) {
+  const P = g.play, qb = P.off[0], o = P.off[i], v = V.recv * spd(o), k = g.poss === "us" ? teamK(g) : 1;
   const speed = V.ball * (fire ? 1.5 : 1) * by(qb, "arm", 0.08), frozen = Math.max(0, P.fx.freeze - Math.max(P.t, P.fx.freezeFrom));
   let T = 0.5, to;
   for (let n = 0; n < 5; n++) {
-    to = posOnPath(o.path, V.recv * spd(o) * (P.rt + Math.max(0, T - frozen)));
+    const run = Math.max(0, T - frozen);
+    to = posOnPath(o.path, v * (P.rt + run) + o.extra + v * (k - 1) * run);
     T = Math.max(0.3, Math.hypot(to[0] - qb.x, to[1] - qb.y) / speed);
   }
-  P.ball = { fx: qb.x, fy: qb.y, x: qb.x, y: qb.y, to: { x: to[0], y: to[1] }, T, t: 0, len: Math.hypot(to[0] - qb.x, to[1] - qb.y), hurried, fire };
+  // Too far for her arm: the ball comes down short of the receiver, as far as she can throw it.
+  const len = Math.hypot(to[0] - qb.x, to[1] - qb.y), reach = reachOf(qb, fire), short = len > reach;
+  if (short) { to = [qb.x + ((to[0] - qb.x) * reach) / len, qb.y + ((to[1] - qb.y) * reach) / len]; T = Math.max(0.3, reach / speed); }
+  return { to, T, k, short, len: Math.min(len, reach) };
+}
+// Can the quarterback reach receiver i with a throw right now?
+export function inRange(g, i) {
+  const P = g.play;
+  return !!(P && P.off[i] && P.off[i].path) && !aim(g, i, firing(g)).short;
+}
+
+// Throw to receiver i (1 = C, 2 = X, 3 = Y, 4 = Z).
+export function throwTo(g, i, hurried = false) {
+  const P = g.play;
+  if (g.mode !== "live" || P.phase !== "pocket" || P.t < 0.25 || !(i >= 1 && i <= 4)) return false;
+  const qb = P.off[0], us = g.poss === "us", team = us ? "us" : "them";
+  const fire = firing(g);
+  if (fire) { spend(g, team, "fire"); P.armed.fire = false; }
+  const { to, T, k, len, short } = aim(g, i, fire);
+  P.ball = { fx: qb.x, fy: qb.y, x: qb.x, y: qb.y, to: { x: to[0], y: to[1] }, T, t: 0, len, hurried, fire, short };
+  P.recvK = k; // the receivers keep the speed they had when the ball left, so it comes down where she is
   // Their Eagle Eye: the whole defense breaks on your throw.
   if (us && P.plan.read && g.specials.them.read > 0) { spend(g, "them", "read"); P.fx.jump = true; }
   P.target = i;
   P.phase = "air";
   qb.vx = qb.vy = 0;
   return true;
+}
+// Nobody to throw to: the quarterback throws the ball out of bounds on purpose. The down is used, but
+// nobody can intercept it. Auto QB and their quarterback do this by themselves.
+function throwAway(g) {
+  const P = g.play, qb = P.off[0], x = qb.x < FIELD.W / 2 ? -2 : FIELD.W + 2, y = P.los + 7;
+  P.ball = { fx: qb.x, fy: qb.y, x: qb.x, y: qb.y, to: { x, y }, T: Math.max(0.3, Math.hypot(x - qb.x, y - qb.y) / V.ball), t: 0, len: Math.hypot(x - qb.x, y - qb.y), hurried: false, fire: false, away: true };
+  P.target = -1; P.phase = "air"; qb.vx = qb.vy = 0;
 }
 
 function spend(g, team, id) {
@@ -481,8 +568,8 @@ function seen(P, o, react, shade = 0) {
   // A cut toward the side she is standing on is easy for her; a cut away from it takes her longer to follow.
   const r = ROUTES[o.route], cut = r.dir ? Math.sign(r.dir[0]) : 0;
   const v = V.recv * spd(o);
-  if (cut && shade && P.rt > r.stem / v) react *= cut === shade ? 0.3 : 1.3;
-  const t = Math.max(0, P.rt - react), a = posOnPath(o.path, v * t), b = posOnPath(o.path, v * Math.max(0, t - 0.1));
+  if (cut && shade && P.rt > (r.stem - o.extra) / v) react *= cut === shade ? 0.3 : 1.3;
+  const t = Math.max(0, P.rt - react), a = posOnPath(o.path, v * t + o.extra), b = posOnPath(o.path, v * Math.max(0, t - 0.1) + o.extra);
   const k = Math.min(react, P.rt) / 0.1;
   return { x: a[0] + (a[0] - b[0]) * k, y: a[1] + (a[1] - b[1]) * k, rx: a[0], ry: a[1], still: Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.2 && t > 0.3 };
 }
@@ -508,6 +595,10 @@ function step(g) {
   const fx = P.fx, frozen = P.t >= fx.freezeFrom && P.t < fx.freeze;
   // Freeze stops the receivers' routes (and their quarterback's timing) for a moment.
   if (!frozen) P.rt += STEP; else if (P.cpu) P.cpu.at += STEP;
+  // The team boost runs down while the ball is live; your own burst fades fast, so keep tapping.
+  const B = g.boost, team = teamK(g), pep = pepK(g);
+  if (B.left > 0) { B.left = Math.max(0, B.left - STEP); B.bar = B.left / HUSTLE.secs; }
+  B.pep = Math.max(0, B.pep - HUSTLE.fade * STEP);
   if (P.phase === "pocket") {
     const plan = P.plan;
     if (plan.freezeAt != null && P.t >= plan.freezeAt) { plan.freezeAt = null; spend(g, "them", "freeze"); fx.freezeFrom = P.t; fx.freeze = P.t + FX.freeze; }
@@ -515,11 +606,13 @@ function step(g) {
   }
 
   if (P.phase !== "run") {
+    const k = !us ? 1 : P.phase === "air" ? P.recvK : team;
     for (const o of P.off.slice(1)) {
-      const [x, y] = posOnPath(o.path, V.recv * spd(o) * P.rt);
+      if (k !== 1 && !frozen) o.extra += V.recv * spd(o) * (k - 1) * STEP;
+      const [x, y] = posOnPath(o.path, V.recv * spd(o) * P.rt + o.extra);
       o.vx = (x - o.x) / STEP; o.vy = (y - o.y) / STEP; o.x = x; o.y = y;
     }
-  } else runCarrier(g);
+  } else runCarrier(g, team * pep);
 
   // Defense.
   const ballTo = P.phase === "air" ? P.ball.to : null, c = P.carrier;
@@ -556,6 +649,7 @@ function step(g) {
     // Pump Fake: the coverage bites and stands still. Your own defender never has to.
     if (P.t < fx.pump && !d.human && !c) { d.vx = d.vy = 0; continue; }
     max *= spd(d);
+    if (!us) max *= d.human ? team * pep : team;
     if (fx.jump && ballTo) max *= BOOST.jump;
     const dashing = fx.dasher === d && P.t < fx.dash;
     moveToward(d, tx, clamp(ty, 0.5, FIELD.L - 0.5), dashing ? max * BOOST.dash : max, dashing ? 200 : ACCEL);
@@ -567,7 +661,7 @@ function step(g) {
     if (gap < reach(P, rusher) && !down(P, rusher)) { P.puller = rusher; return finish(g, "sack"); }
     if (P.t >= RULES.CLOCK) return finish(g, "clock");
     if (!us) cpuQuarterback(g, rusher, gap);
-    else yourQuarterback(g, rusher, gap);
+    else yourQuarterback(g, rusher, gap, team * pep);
   } else if (P.phase === "air") {
     const b = P.ball;
     b.t += STEP;
@@ -589,39 +683,58 @@ function slide(qb, rusher, gap) {
 const openBy = (P, i) => Math.min(...P.def.map((d) => dist(d, P.off[i])));
 
 // Your quarterback. Drag behind the line and she goes there (she may not cross the line of scrimmage with
-// the ball). With Auto QB on she also moves and throws by herself: to a receiver who has made her cut and
-// has space, the deeper one if two are open. If the routes you picked are covered, she has nothing good.
-function yourQuarterback(g, rusher, gap) {
+// the ball). If you picked a target before the snap, she throws to her as soon as she has made her cut.
+// With Auto QB on she also moves and throws by herself: to a receiver who has made her cut and has space,
+// the deeper one if two are open. If the routes you picked are covered, she has nothing good.
+// Nobody throws further than her arm reaches. How picky Auto QB is comes from the team plan.
+function yourQuarterback(g, rusher, gap, fast = 1) {
   const P = g.play, qb = P.off[0], to = g.input.qb;
-  if (to) moveToward(qb, clamp(to.x, 1.5, FIELD.W - 1.5), clamp(to.y, Math.max(0.5, P.los - 9), P.los - 1), V.scramble * spd(qb));
+  if (to) moveToward(qb, clamp(to.x, 1.5, FIELD.W - 1.5), clamp(to.y, Math.max(0.5, P.los - 9), P.los - 1), V.scramble * spd(qb) * fast);
   else if (g.auto) slide(qb, rusher, gap);
   else qb.vx = qb.vy = 0;
-  if (!g.auto || P.t < 0.6) return;
-  const all = [1, 2, 3, 4], ready = all.filter((i) => P.rt >= readTime(P.off[i]));
-  const score = (i) => openBy(P, i) + (P.off[i].y - P.los) * AUTO.deep;
+  if (P.t < 0.6) return;
+  const rushed = gap < 2.4 && P.t > 0.7;
+  if (P.pick) {
+    // Your target gets the ball as soon as she has made her cut (sooner, in a hurry, if the rusher is on top
+    // of your quarterback), unless a defender is all over her. Your quarterback does not force it: then
+    // Auto QB looks for somebody else, and without Auto QB she holds the ball until you tap a name.
+    const made = P.rt >= readTime(P.off[P.pick]), free = openBy(P, P.pick) >= TUNE.target && inRange(g, P.pick);
+    if (free && (made || rushed)) return void throwTo(g, P.pick, !made);
+    if (!g.auto || (!made && !rushed)) return;
+  }
+  if (!g.auto) return;
+  const plan = STYLES[g.style.o], all = [1, 2, 3, 4].filter((i) => inRange(g, i)), ready = all.filter((i) => P.rt >= readTime(P.off[i]));
+  const score = (i) => openBy(P, i) + (P.off[i].y - P.los) * plan.deep;
   const best = (list) => list.reduce((a, b) => (score(b) > score(a) ? b : a));
-  if (gap < 2.4 && P.t > 0.7) return void throwTo(g, best(ready.length ? ready : all), true);
-  const open = ready.filter((i) => openBy(P, i) >= AUTO.open);
+  // Out of time: the best one left, or out of bounds if that would be a throw into a crowd.
+  const lastChance = (list, hurried) => { const i = list.length ? best(list) : 0; if (i && openBy(P, i) >= plan.risk) throwTo(g, i, hurried); else throwAway(g); };
+  if (rushed) return lastChance(ready.length ? ready : all, true);
+  const open = ready.filter((i) => openBy(P, i) >= plan.open);
   if (open.length) return void throwTo(g, best(open));
-  if (P.t > RULES.CLOCK - 1) throwTo(g, best(all));
+  if (P.t > RULES.CLOCK - 1) lastChance(all, false);
 }
 
-// Their quarterback: move away from the rusher, look at one receiver after another, throw to an open one.
+// Their quarterback: move away from the rusher, look at one receiver after another, throw to an open one
+// she can reach.
 function cpuQuarterback(g, rusher, gap) {
   const P = g.play, qb = P.off[0], c = P.cpu;
   slide(qb, rusher, gap);
-  const open = (i) => openBy(P, i);
+  const open = (i) => (inRange(g, i) ? openBy(P, i) : -1);
   const best = () => c.reads.reduce((a, b) => (open(b) > open(a) ? b : a));
-  if (gap < 2.4 && P.t > 0.7) return void throwTo(g, c.locked || g.rand() < 0.5 ? c.reads[c.i] : best(), true);
+  // To the one she chose, if she can reach her. With nobody in reach she throws it away.
+  const let_go = (i, hurried) => (c.locked || open(i) >= 0 ? throwTo(g, i, hurried) : throwAway(g));
+  if (gap < 2.4 && P.t > 0.7) return void let_go(c.locked || (g.rand() < 0.5 && open(c.reads[c.i]) >= 0) ? c.reads[c.i] : best(), true);
   if (P.t < c.at) return;
   const i = c.reads[c.i];
   if (c.locked || open(i) >= 2.4 + g.rand() * 0.8) return void throwTo(g, i);
   if (c.i < c.reads.length - 1) { c.i++; c.at = Math.max(P.t + 0.45, readTime(P.off[c.reads[c.i]])); }
-  else if (P.t > c.at + 0.5) throwTo(g, best());
+  else if (P.t > c.at + 0.5) let_go(best(), false);
 }
 
 function resolveCatch(g) {
-  const P = g.play, R = g.rand, o = P.off[P.target], b = P.ball;
+  const P = g.play, R = g.rand, b = P.ball;
+  if (b.away) return finish(g, "incomplete", "away");
+  const o = P.off[P.target];
   let near = P.def[0];
   for (const d of P.def) if (dist(d, b.to) < dist(near, b.to)) near = d;
   const sep = dist(near, b.to);
@@ -631,8 +744,8 @@ function resolveCatch(g) {
   const qb = P.off[0], arm = (qb.ab || AVG).arm - 3;
   const d = sep - (near.human ? 0.6 : 0) - (b.hurried ? Math.max(0.3, 0.9 - arm * 0.25) : 0) + ((o.ab || AVG).hands - 3) * 0.3 - ((near.ab || AVG).def - 3) * 0.25, r = R();
   let out = "catch";
-  if (b.fire) out = "catch";
-  else if (b.len > MAX_THROW + arm * 4) out = "long";
+  if (b.short) out = "long";
+  else if (b.fire) out = "catch";
   else if (d < 0.9) out = r < 0.34 ? "int" : r < 0.86 ? "breakup" : "catch";
   else if (d < 1.7) out = r < 0.07 ? "int" : r < 0.52 ? "breakup" : "catch";
   else if (d < 2.4) out = r < 0.14 ? "breakup" : "catch";
@@ -647,7 +760,7 @@ function resolveCatch(g) {
 }
 
 // The girl with the ball. You steer her toward your finger; their runner dodges on her own.
-function runCarrier(g) {
+function runCarrier(g, fast = 1) {
   const P = g.play, c = P.carrier, us = g.poss === "us";
   P.tRun += STEP;
   let dx = 0, dy = 1;
@@ -659,7 +772,7 @@ function runCarrier(g) {
     if (ahead && !us) dx = (c.x >= ahead.x ? 1 : -1) * 0.9;
     if (c.x < 3) dx = 0.6; if (c.x > 27) dx = -0.6;
   }
-  const len = Math.hypot(dx, dy), sp = V.carry * spd(c) * Math.min(1, 0.3 + P.tRun / 0.45) * (P.tRun < P.fx.turbo ? BOOST.turbo : 1);
+  const len = Math.hypot(dx, dy), sp = V.carry * spd(c) * Math.min(1, 0.3 + P.tRun / 0.45) * (P.tRun < P.fx.turbo ? BOOST.turbo : 1) * (us ? fast : 1);
   // Their Flag Dash: the closest chaser goes for it once she is near.
   if (us && P.plan.dash && g.specials.them.dash > 0) {
     const near = P.def.reduce((a, z) => (dist(z, c) < dist(a, c) ? z : a));
@@ -695,7 +808,7 @@ function finish(g, kind, how = "") {
   // Stats are yours: passing when you have the ball, flag pulls and the rest when you defend.
   st.plays++;
   if (us) {
-    if (thrown) st.att++;
+    if (thrown || how === "away") st.att++;
     if (kind === "down" || kind === "td") { st.comp++; if (!xp) st.yds += yards; }
     if (kind === "td" && !xp) st.td++;
     if (kind === "int") st.int++;
@@ -744,9 +857,13 @@ function describe(g, res, o, xp) {
     if (us && P.sep != null && P.sep > 2.4 && yards < 8) res.tip = "She was open. After the catch, hold your finger where you want her to run and cut away from the defender.";
     if (!us && res.byYou) res.tip = "Nice. You went for the flag, not the player. No tackling or holding in flag football.";
   } else if (kind === "incomplete") {
-    res.title = us ? "Incomplete" : res.byYou ? "You knocked it down!" : "Their pass is incomplete";
-    res.ref = how === "long" ? "Too far to throw. The ball hit the ground, so the play is dead." : "The ball hit the ground, so the play is dead. The down is used, and the ball stays where it was.";
-    if (us && look) res.tip = `${who}'s defender was ${lookWords(look)}.${better ? ` Try a ${better} against that look.` : ""}`;
+    res.title = us ? "Incomplete" : res.byYou && how === "breakup" ? "You knocked it down!" : "Their pass is incomplete";
+    res.ref = how === "long" ? "Too far to throw. The ball came down short of her and hit the ground, so the play is dead."
+      : how === "away" ? `Nobody was open, so ${us ? "your" : "their"} quarterback threw it out of bounds. The down is used, but a ball thrown away can't be intercepted.`
+      : "The ball hit the ground, so the play is dead. The down is used, and the ball stays where it was.";
+    if (how === "away") { res.title = us ? "Thrown away" : "They threw it away"; if (us) res.tip = "Smart. Next play, pick a route that gets somebody open sooner."; }
+    else if (how === "long") { if (us) res.tip = "Throw sooner, before she runs out of reach, or pick a shorter route."; }
+    else if (us && look) res.tip = `${who}'s defender was ${lookWords(look)}.${better ? ` Try a ${better} against that look.` : ""}`;
     else if (us) res.tip = "A defender was right on her. Look for the receiver with space around her.";
   } else if (kind === "int") {
     res.title = us ? "Intercepted" : res.byYou ? "You picked it off!" : "Interception, Rams!";

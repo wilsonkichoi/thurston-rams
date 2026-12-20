@@ -1,7 +1,7 @@
 // Rams Drive: the page side of the game. Takes taps, shows the panels, the results and the leaderboard.
 // The rules and the play are in engine.js, the picture of the field in view.js, the pixel art in art.js and
-// the sound in sound.js. These files are only sent to signed-in team members, and the names shown come
-// from the roster on the server (/api/players), never from the code.
+// the sound in sound.js. Anyone can load these files. The names shown come from the roster on the server
+// (/api/players) for signed-in team members and are made up for everyone else; none are in the code.
 import * as E from "./engine.js";
 import * as A from "./art.js";
 import * as Snd from "./sound.js";
@@ -71,17 +71,21 @@ const boardHtml = (b) => {
 // ---- Start screen ----
 const HOW = `<ol class="how">
   <li><b>Pick the routes.</b> Before the snap, tap a name under the field and choose where she runs. Her defender is <b>backed off? Throw short. Up close? Run past her.</b></li>
+  <li><b>Team plan.</b> Safe, Balanced or Bold sets all four routes with one tap: short and sure, a mix, or deep for the big play. You can still change any one route afterwards. On defense the plan tells your teammates to back off or play up close.</li>
+  <li><b>Pick a target.</b> In the route picker, tap <b>&#9733; Throw to her</b>, and your quarterback throws to her by herself as soon as she makes her cut. If a defender is all over her, the quarterback won't force it: Auto QB looks for someone else, or you tap a name.</li>
   <li><b>Snap, then throw.</b> After the snap the names turn into throw buttons: <b>tap a name to throw to her</b>. Auto QB, on to start, also throws to the first open receiver by herself.</li>
   <li><b>After the catch,</b> press and hold on the field where she should run, and slide your finger to steer.</li>
   <li><b>On defense,</b> press and hold on the field and your defender runs there. Reach the girl with the ball to pull her flag.</li>
+  <li><b>Boost.</b> While the ball is live, <b>tap the round Boost button again and again</b>. Every tap gives your player a burst of speed and fills the team's boost bar at the side of the field. When the bar is full, your whole team is faster for a few seconds.</li>
   <li><b>Special moves</b> are the glowing gold buttons at the bottom of the field. Tap one when it glows. Each works <b>once a game</b>.</li>
   <li><b>Subs.</b> Between plays, tap Subs to bring someone in off the bench or swap two players' spots.</li></ol>`;
-const MORE = `<p class="quiet">Want to throw every pass yourself? Switch Auto QB off, next to the Snap button. You can also drag the quarterback around behind the line to get away from the rusher.</p>`;
+const MORE = `<p class="quiet">Want to throw every pass yourself? Switch Auto QB off, next to the Snap button. You can also drag the quarterback around behind the line to get away from the rusher. She may not run across the line with the ball, and once it is thrown you run the receiver who catches it.</p>`;
 
 const RULES_HTML = `<ol class="how">
   <li>A game is <b>3 drives for each team</b>. Every drive starts on the offense's own 5-yard line.</li>
   <li><b>4 downs to cross midfield, then 3 plays to score.</b></li>
   <li>The rusher starts <b>7 yards back</b>, and the quarterback has <b>7 seconds</b> to throw. She may not run across the line with the ball.</li>
+  <li>Nobody can throw the length of the field. A pass that is too far for her arm comes down short, incomplete.</li>
   <li>Touchdown 6 points. Extra point: 1 from the 5-yard line or 2 from the 10.</li></ol>`;
 
 // ---- Abilities and your five ----
@@ -126,6 +130,9 @@ function home() {
     <div class="title">${logoImg}<div><h1>Rams Drive</h1><p>Flag football the way our league plays it. Call the routes, read the defense, pull the flag.</p></div></div>
     ${done ? '<p class="ready-note"><b>Practice done.</b> You know the moves. Time for a real game!</p>' : ""}
     <section class="card">
+      <button type="button" class="btn solid big" id="go">Play a game</button>
+      <button type="button" class="btn big" id="showme">Show me how</button>
+      <p class="quiet">Show me how is a short practice where Coach walks you through every tap. Or choose your players below first.</p>
       ${opts ? `<label for="qb">Who are you playing as?</label><select id="qb">${opts}</select>` : ""}
       <div class="lookrow"><canvas id="look" width="240" height="162" aria-label="Your player"></canvas>
         <div class="lookpick">${pick("l-style", "Hair", A.STYLE_NAMES, S.look.style)}${pick("l-hair", "Hair colour", A.HAIR_NAMES, S.look.hair)}${pick("l-skin", "Skin tone", A.SKINS.map((_, i) => "Tone " + (i + 1)), S.look.skin)}</div></div>
@@ -134,9 +141,7 @@ function home() {
       <p class="team-note" id="team-note" role="status"></p>
       <div class="team" id="team"></div>
       <p class="quiet">The quarterback is who you play as. Abilities are dealt fresh for every game, and everyone gets the same total, so everybody has her turn to be the fast one. You can make substitutions during the game.</p>` : ""}
-      <button type="button" class="btn solid big" id="go">Play a game</button>
-      <button type="button" class="btn big" id="showme">Show me how</button>
-      <p class="quiet">Show me how is a short practice where Coach walks you through every tap. The game has music and sound. You can switch it off in the Menu.</p>
+      <p class="quiet">The game has music and sound. You can switch it off in the Menu.</p>
       ${S.visitor ? visitorNote() : S.board && S.board.canSave === false ? '<p class="quiet">Guests can play, but their results are not saved on the leaderboard.</p>' : ""}
     </section>
     <section class="card"><h2>How to play</h2>${HOW}${MORE}</section>
@@ -210,7 +215,7 @@ function home() {
     const el = document.createElement("div");
     el.className = "ask"; el.id = "ask";
     el.innerHTML = `<div class="ask-in" role="dialog" aria-modal="true" aria-labelledby="ask-h"><h3 id="ask-h">First time playing?</h3>
-      <p>Coach can walk you through a few practice plays first. It takes about two minutes, and you learn by doing.</p>
+      <p>Coach can walk you through a few practice plays first. It takes about three minutes, and you learn by doing.</p>
       <button type="button" class="btn solid big" data-ask="show">Show me how</button><button type="button" class="btn big" data-ask="play">Just play</button></div>`;
     el.onclick = (e) => { const t = e.target.closest("[data-ask]"); if (!t) return; el.remove(); if (t.dataset.ask === "show") guideStart(); else play(); };
     document.body.appendChild(el);
@@ -227,13 +232,16 @@ function play() {
   Snd.unlock(); Snd.musicStart(); Snd.musicMood(false);
   S.seed = (Date.now() ^ (Math.random() * 2 ** 31)) >>> 0;
   fixFive(true);
-  S.g = E.createGame({ seed: S.seed, roster: S.roster, qbId: S.qbId, auto: S.guide ? false : S.auto, five: S.five });
+  // In the practice everybody is average, so that each play goes the way Coach says it will.
+  S.g = E.createGame({ seed: S.seed, roster: S.guide ? S.roster.map(({ a, ...p }) => p) : S.roster, qbId: S.qbId, auto: S.guide ? false : S.auto, five: S.five });
   S.root.innerHTML = `<div class="game">
     <header class="hud"><button type="button" class="menu" id="menu" aria-haspopup="dialog">&#9776; Menu</button>
       <div class="score"><b>RAMS</b><span id="s-us">0</span><i>:</i><span id="s-them">0</span><b>VISITORS</b></div></header>
     <div class="downbar"><span class="side" id="side"></span><span id="down"></span><span class="drive" id="drive"></span></div>
     <div class="fieldwrap" id="wrap"><canvas id="field" aria-label="The field"></canvas>
       <div class="clock" id="clock" hidden><i id="clock-bar"></i><span>7 seconds to throw</span></div>
+      <div class="boostbar" id="boostbar" aria-hidden="true"><span>BOOST</span><i id="boost-fill"></i></div>
+      <button type="button" class="hustle" id="hustle" hidden aria-label="Boost. Tap again and again."><b>BOOST</b><small>Tap! Tap!</small></button>
       <div class="specials" id="specials"></div></div>
     <div class="panelwrap"><div class="panel" id="panel"></div></div>
     <div class="sheet" id="sheet" hidden></div>
@@ -257,11 +265,15 @@ function play() {
     if (S.movesNew) { S.movesNew = false; store("rams-drive-moves", "used"); }
     S.key = "";
   });
+  // The Boost button counts every press, also while another finger is steering on the field.
+  $("hustle").addEventListener("pointerdown", (e) => { e.preventDefault(); onHustle(); });
+  $("hustle").addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && !e.repeat) { e.preventDefault(); e.stopPropagation(); onHustle(); } });
+  $("hustle").addEventListener("contextmenu", (e) => e.preventDefault());
   addEventListener("resize", resize);
   if (window.ResizeObserver) new ResizeObserver(resize).observe($("wrap"));
   addEventListener("keydown", onKey); addEventListener("keyup", onKey);
   resize();
-  S.key = ""; S.hike = 0; S.lookKey = -1; S.looks = null; S.paused = false; S.last = {}; S.cuts = []; S.cut = null; S.was = null; fresh = true;
+  S.key = ""; S.hike = 0; S.lookKey = -1; S.looks = null; S.paused = false; S.last = {}; S.cuts = []; S.cut = null; S.was = null; S.bar = ""; fresh = true;
   last = performance.now();
   cancelAnimationFrame(raf);
   raf = requestAnimationFrame(frame);
@@ -315,10 +327,26 @@ function onUp() {
   S.down = false;
   if (S.g) S.g.input.steer = S.g.input.qb = null; // let go and she runs straight; your defender keeps going to the last spot
 }
+// A tap on the Boost button: a burst for your own player, and the team's bar fills. The button jumps and
+// flashes on every tap, and the note climbs with the bar.
+function onHustle() {
+  const g = S.g; if (!g || S.paused || view.cutting) return;
+  Snd.unlock();
+  if (!E.hustle(g)) return;
+  const b = $("hustle"), bar = $("boostbar");
+  for (const el of [b, bar]) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); }
+  Snd.sfx("hustle", g.boost.left > 0 ? 1 : g.boost.bar);
+  const who = g.poss === "us" ? g.play.carrier || g.play.off[0] : g.play.def.find((d) => d.human);
+  if (who) view.burst("pep", who);
+}
+// Is the Boost button on show? In the practice, only once Coach has got to it.
+const hustleOn = (g) => g.mode === "live" && (!S.guide || S.guide.i >= GUIDE_BOOST);
 const held = {};
 function onKey(e) {
   const g = S.g; if (!g || !cv || !cv.isConnected || S.paused || S.guide) return;
   if (e.type === "keydown") { const n = "1234".indexOf(e.key); if (n >= 0 && g.poss === "us" && g.mode === "live" && !view.cutting) E.throwTo(g, IDX[ORDER[n]]); }
+  // Space bar: the Boost button on a computer. Holding it down does not count; tap it.
+  if (e.key === " " && e.target === document.body) { e.preventDefault(); if (e.type === "keydown" && !e.repeat) onHustle(); }
   if (e.key.startsWith("Arrow")) { held[e.key] = e.type === "keydown"; e.preventDefault(); }
 }
 // Arrow keys move the quarterback (or your defender) on a computer.
@@ -335,6 +363,10 @@ function onPanel(e) {
   if (t.dataset.role) { if (may("role:" + t.dataset.role)) { Snd.sfx("tap"); openSheet(t.dataset.role); } }
   else if (t.dataset.throw) { if (!view.cutting && may("throw:" + t.dataset.throw)) E.throwTo(g, +t.dataset.throw); }
   else if (t.id === "subs") { Snd.sfx("tap"); openSubs(); }
+  else if (t.dataset.style) {
+    const id = t.dataset.style;
+    if (may("style:" + id) && E.setStyle(g, id)) { Snd.sfx("pick"); view.callOut(PLAN_SAYS[g.poss === "us" ? "o" : "d"][id], GOLD, 1.5); S.key = ""; }
+  }
   else if (S.guide && t.id === "next") { if (may("next")) { Snd.sfx("tap"); guideNext(); } }
   else if (S.guide && !may(t.id === "snap" ? "snap" : "other")) return;
   else if (t.dataset.job) { Snd.sfx("pick"); E.setRole(g, t.dataset.job); S.key = ""; }
@@ -345,6 +377,8 @@ function onPanel(e) {
     else if (!S.hike) { S.hike = performance.now() + 900; t.disabled = true; t.textContent = "Set…"; }
   } else if (t.id === "next") { Snd.sfx("tap"); E.next(g); view.clear(); fresh = true; if (g.mode === "over") finish(); }
 }
+// What the field says when you pick a team plan.
+const PLAN_SAYS = { o: { safe: "SAFE: SHORT PASSES", balanced: "BALANCED: A MIX", bold: "BOLD: GO DEEP!" }, d: { safe: "SAFE: STAY BACK", balanced: "BALANCED: MIX IT UP", bold: "BOLD: UP CLOSE!" } };
 function setAuto(on) {
   S.auto = on; store("rams-drive-auto", on ? "on" : "off");
   if (S.g) E.setAuto(S.g, on);
@@ -379,6 +413,8 @@ function openMenu() {
 // stops the play until you have done it.
 const pn = (g, role) => `<b>${esc(g.lineup[IDX[role]].first)}</b>`;
 const caught = (g) => g.result && (g.result.kind === "down" || g.result.kind === "td");
+// A practice play that went wrong is run again, but not for ever: after three goes Coach moves on.
+const redo = (g) => !caught(g) && S.guide.tries < 3;
 const GUIDE = [
   // Play 1: pick a route, snap, throw, run.
   { seg: 0, say: (g) => `You are the quarterback, in the gold ring. The four buttons below are your receivers. Tap ${pn(g, "X")} to pick her route.`, point: '[data-role="X"]', allow: ["role:X"], done: () => S.sheetRole === "X" && !$("sheet").hidden },
@@ -389,10 +425,21 @@ const GUIDE = [
   { say: () => "Nice throw!", done: (g) => g.play.phase === "run" },
   { hold: true, press: true, say: () => "Caught! Now <b>press and hold on the field</b> in front of her. She runs to your finger.", spot: (g) => ({ x: g.play.carrier.x + 5, y: g.play.carrier.y + 9 }), allow: ["field"], done: () => S.guide.pressed },
   { say: () => "Keep holding, and slide your finger to steer away from the defenders.", allow: ["field"], done: () => false },
-  { result: true, again: (g) => !caught(g), button: (g) => (caught(g) ? "Next" : "Try again"),
-    say: (g) => (caught(g) ? `A defender pulled her flag, so the play stops there: <b>${g.result.yards} yards</b>. That is a whole play!` : "That one got away. It happens to every quarterback. Let's try it again."), point: "#next", allow: ["next"] },
-  // Play 2: special moves on offense.
-  { seg: 1, say: () => "Now the fun part: <b>special moves</b>. They are superpowers, and each works once a game. Here are two of them. Tap <b>Fire Pass</b> to light it.", point: '[data-sp="fire"]', allow: ["sp:fire"], done: (g) => g.play.armed.fire },
+  { result: true, again: redo, button: (g) => (redo(g) ? "Try again" : "Next"),
+    say: (g) => (caught(g) ? `A defender pulled her flag, so the play stops there: <b>${g.result.yards} yards</b>. That is a whole play!` : redo(g) ? "That one got away. It happens to every quarterback. Let's try it again." : "That one got away too. It happens. Let's go on to the next thing."), point: "#next", allow: ["next"] },
+  // Play 2: the team plan, and a target for the quarterback.
+  { seg: 1, say: () => "You can also set the whole team with one tap. That is the <b>team plan</b>. Tap <b>Bold</b>: everybody runs deep.", point: '[data-style="bold"]', allow: ["style:bold"], done: (g) => g.style.o === "bold" },
+  { say: (g) => `See the routes change? Now choose who gets the ball. Tap ${pn(g, "Z")}.`, point: '[data-role="Z"]', allow: ["role:Z"], done: () => S.sheetRole === "Z" && !$("sheet").hidden },
+  { say: () => "Tap <b>Throw to her</b>. Then your quarterback throws to her by herself.", point: "[data-target]", allow: ["target"], done: (g) => g.target === "Z" && $("sheet").hidden },
+  { say: (g) => `The star means ${pn(g, "Z")} is your target. Tap <b>Snap the ball</b> and watch.`, point: "#snap", allow: ["snap"], done: (g) => g.mode === "live" },
+  { say: (g) => `No tap needed this time. Your quarterback waits for ${pn(g, "Z")} to make her cut…`, done: (g) => g.play.phase !== "pocket" },
+  { say: () => "…and throws!", done: (g) => g.play.phase === "run" },
+  { hold: true, press: true, say: () => "Caught! <b>Press and hold</b> up the field and run.", spot: (g) => ({ x: g.play.carrier.x, y: g.play.carrier.y + 9 }), allow: ["field"], done: () => S.guide.pressed },
+  { say: () => "Go!", allow: ["field"], done: () => false },
+  { result: true, again: redo, button: (g) => (redo(g) ? "Try again" : "Next"),
+    say: (g) => (caught(g) ? "A plan and a target: two taps, and the play runs itself. You can still tap a name to throw somewhere else." : redo(g) ? "Not that time. Let's try it again." : "Not that time either. Let's go on to the next thing."), point: "#next", allow: ["next"] },
+  // Play 3: special moves on offense.
+  { seg: 2, say: () => "Now the fun part: <b>special moves</b>. They are superpowers, and each works once a game. Here are two of them. Tap <b>Fire Pass</b> to light it.", point: '[data-sp="fire"]', allow: ["sp:fire"], done: (g) => g.play.armed.fire },
   { say: () => "It's lit. Nobody can intercept a Fire Pass or knock it down. Tap <b>Snap the ball</b>.", point: "#snap", allow: ["snap"], done: (g) => g.mode === "live" },
   { say: (g) => `${pn(g, "Z")} is running a Go route, straight up the field…`, done: (g) => g.play.t >= 1.3 || g.play.phase !== "pocket" },
   { hold: true, say: (g) => `Let it fly! Tap ${pn(g, "Z")}.`, point: '[data-throw="4"]', allow: ["throw:4"], done: (g) => g.play.phase !== "pocket" },
@@ -400,20 +447,22 @@ const GUIDE = [
   { hold: true, say: () => "She's got it, and the blast knocked her defender down. Now tap <b>Turbo</b>: 3 seconds of super speed, and nobody can pull her flag.", point: '[data-sp="turbo"]', allow: ["sp:turbo"], done: (g) => g.specials.us.turbo < 1 },
   { hold: true, press: true, say: () => "<b>Press and hold</b> up the field and run for the end zone!", spot: (g) => ({ x: g.play.carrier.x, y: g.play.carrier.y + 10 }), allow: ["field"], done: () => S.guide.pressed && !view.cutting },
   { say: () => "Go, go, go!", allow: ["field"], done: () => false },
-  { result: true, again: (g) => !caught(g), button: (g) => (caught(g) ? "Play defense" : "Try again"),
-    say: (g) => (!caught(g) ? "Let's run that one again." : g.result.kind === "td" ? "<b>Touchdown!</b> That is 6 points. Now let's learn defense." : `<b>${g.result.yards} yards!</b> Now let's learn defense.`), point: "#next", allow: ["next"] },
-  // Play 3: defense.
-  { seg: 2, say: () => "The Visitors have the ball now, and you see the field from the other side. You are the <b>Safety</b>, in the gold ring. Tap <b>Ready</b>.", point: "#snap", allow: ["snap"], done: (g) => g.mode === "live" },
+  { result: true, again: redo, button: (g) => (redo(g) ? "Try again" : "Play defense"),
+    say: (g) => (redo(g) ? "Let's run that one again." : !caught(g) ? "Now let's learn defense." : g.result.kind === "td" ? "<b>Touchdown!</b> That is 6 points. Now let's learn defense." : `<b>${g.result.yards} yards!</b> Now let's learn defense.`), point: "#next", allow: ["next"] },
+  // Play 4: defense, and the Boost button.
+  { seg: 3, say: () => "The Visitors have the ball now, and you see the field from the other side. You are the <b>Safety</b>, in the gold ring. Tap <b>Ready</b>.", point: "#snap", allow: ["snap"], done: (g) => g.mode === "live" },
   { hold: true, press: true, say: () => "<b>Press and hold on the field</b> and your defender runs to your finger. Try it now.", spot: (g) => { const me = g.play.def.find((d) => d.human); return { x: me.x + (me.x < 15 ? 4 : -4), y: me.y - 4 }; }, allow: ["field"], done: () => S.guide.pressed },
   { say: () => "That's it. Stay behind the receivers and watch the ball. When she throws, run to it.", allow: ["field"], done: (g) => g.play.phase === "run" },
-  { hold: true, say: () => "She caught it! Tap <b>Flag Dash</b> to rocket after her.", point: '[data-sp="dash"]', allow: ["sp:dash"], done: (g) => g.specials.us.dash < 1 },
+  { boost: true, hold: true, say: () => "She caught it! See the round <b>Boost</b> button? <b>Tap it fast, again and again</b>, until the bar on the left is full.", point: "#hustle", allow: ["hustle"], done: (g) => g.boost.left > 0 },
+  { hold: true, say: () => "<b>Team boost!</b> Your whole team is faster for a few seconds, and every tap gives your own player a burst. Now tap <b>Flag Dash</b> to rocket after her.", point: '[data-sp="dash"]', allow: ["sp:dash"], done: (g) => g.specials.us.dash < 1 },
   { hold: true, press: true, say: () => "Now <b>press and hold on the girl with the ball</b>, and keep your finger on her, to pull her flag!", spot: (g) => g.play.carrier, allow: ["field"], done: () => S.guide.pressed && !view.cutting },
   { say: () => "Get her!", allow: ["field"], done: () => false },
   { result: true, again: (g) => !g.play.carrier && S.guide.tries < 2, button: (g) => (!g.play.carrier && S.guide.tries < 2 ? "One more" : "Finish practice"),
-    say: (g) => (!g.play.carrier && S.guide.tries < 2 ? "Your teammates stopped that one before it got to you. Let's see one more, so you can try Flag Dash."
-      : `${g.result.byYou ? "<b>You stopped her!</b> " : ""}That is the whole game: pick routes, throw, run, chase, and use a special move when its button glows.`), point: "#next", allow: ["next"] },
+    say: (g) => (!g.play.carrier && S.guide.tries < 2 ? "Your teammates stopped that one before it got to you. Let's see one more, so you can try Boost and Flag Dash."
+      : `${g.result.byYou ? "<b>You stopped her!</b> " : ""}That is the whole game: pick a plan and routes, throw, run, chase, tap Boost, and use a special move when its button glows.`), point: "#next", allow: ["next"] },
 ];
-const SEG_NAMES = ["Offense", "Special moves", "Defense"];
+const SEG_NAMES = ["Offense", "Team plan", "Special moves", "Defense"];
+const GUIDE_BOOST = GUIDE.findIndex((s) => s.boost); // from here on the Boost button and its bar are on show
 const gstep = () => (S.guide ? GUIDE[S.guide.i] : null);
 // Is this tap the one Coach asked for? Outside the practice, every tap counts.
 function may(action) {
@@ -428,14 +477,17 @@ function guideStart() {
   S.g.specials.them = Object.fromEntries(E.SPECIAL_IDS.map((id) => [id, 0]));
   guideSeg(0);
 }
-// Line up one of the three practice plays.
+// Line up one of the four practice plays.
 function guideSeg(n) {
   const g = S.g, G = S.guide, press = { press: true, shade: 0 };
   G.tries = n === G.seg ? G.tries + 1 : 1; G.seg = n;
-  E.practiceDrive(g, n === 2 ? "them" : "us");
+  E.practiceDrive(g, n === 3 ? "them" : "us");
+  E.setStyle(g, "balanced"); E.setTarget(g, null);
+  g.boost.bar = n === 3 ? 0.6 : 0; g.boost.left = g.boost.pep = 0; // a few taps fill it in the practice
   if (n === 0) { E.setDefense(g, { deep: false, rush: true, rushX: 18, looks: [{ press: true, shade: 1 }, press, press] }); E.setRoute(g, "X", "slant"); }
-  if (n === 1) { E.setDefense(g, { deep: false, rush: true, rushX: 18, looks: [press, press, press] }); E.setRoute(g, "Z", "go"); g.specials.us.fire = g.specials.us.turbo = 1; }
-  if (n === 2) { E.setRole(g, "safety"); g.specials.us.dash = 1; }
+  if (n === 1) E.setDefense(g, { deep: false, rush: true, rushX: 18, looks: [press, press, press] });
+  if (n === 2) { E.setDefense(g, { deep: false, rush: true, rushX: 18, looks: [press, press, press] }); E.setRoute(g, "Z", "go"); g.specials.us.fire = g.specials.us.turbo = 1; }
+  if (n === 3) { E.setRole(g, "safety"); g.specials.us.dash = 1; }
   view.clear(); fresh = true; S.cuts.length = 0; S.cut = null; S.hike = 0; S.sheetRole = ""; $("sheet").hidden = true;
   guideGo(GUIDE.findIndex((s) => s.seg === n));
 }
@@ -458,7 +510,7 @@ function guideCheck(g) {
 function guideNext() {
   const st = gstep(), g = S.g;
   if (st.again && st.again(g)) return guideSeg(S.guide.seg);
-  if (S.guide.seg < 2) return guideSeg(S.guide.seg + 1);
+  if (S.guide.seg < 3) return guideSeg(S.guide.seg + 1);
   cancelAnimationFrame(raf); S.practiced = true;
   home();
 }
@@ -476,8 +528,12 @@ function guidePoint(g) {
     // Keep the ring on the part of the field you can touch: under Coach's words, above the move buttons.
     const p = view.screen(at), f = cv.getBoundingClientRect(), co = $("coach").getBoundingClientRect(), sp = $("specials").getBoundingClientRect();
     const top = Math.max(f.top, co.bottom) + 48, low = Math.max(top, (sp.height ? Math.min(f.bottom, sp.top) : f.bottom) - 48);
-    ring.style.left = Math.max(f.left + 48, Math.min(f.right - 48, p.x)) - box.left + "px";
-    ring.style.top = Math.max(top, Math.min(low, p.y)) - box.top + "px";
+    let x = Math.max(f.left + 48, Math.min(f.right - 48, p.x));
+    const y = Math.max(top, Math.min(low, p.y)), hu = $("hustle").hidden ? null : $("hustle").getBoundingClientRect();
+    // Not on top of the Boost button either: a finger there would tap the button, not the field.
+    if (hu && x > hu.left - 50 && y > hu.top - 50 && y < hu.bottom + 50) x = hu.left - 50;
+    ring.style.left = x - box.left + "px";
+    ring.style.top = y - box.top + "px";
   }
 }
 
@@ -543,6 +599,7 @@ function openSheet(role) {
   $("sheet").innerHTML = `<div class="sheet-in" role="dialog" aria-label="Pick a route">
     <div class="sheet-top"><h3><i class="dot" style="background:${COLOR[role]}"></i>Route for ${esc(who.first)}</h3><button type="button" class="ghost" data-close>Close</button></div>
     ${read ? `<p class="read">${read}</p>` : ""}
+    <button type="button" class="target" data-target="${role}" aria-pressed="${g.target === role}"><i>&#9733;</i><span><b>${g.target === role ? `${esc(who.first)} is your target` : `Throw to ${esc(who.first)}`}</b><small>${g.target === role ? "Tap to take the star off her." : "Your quarterback throws to her by herself as soon as she makes her cut. If a defender is all over her, she won't force it."}</small></span></button>
     <div class="routes">${list.map((id) => `<button type="button" data-route="${id}" data-for="${role}" aria-pressed="${g.routes[role] === id}">${routeSvg(role, id)}
       <span><b>${E.ROUTES[id].name}</b> ${tips && good.includes(id) ? '<em>Coach\'s pick</em>' : ""}<small>${E.ROUTES[id].how}</small></span></button>`).join("")}</div></div>`;
   $("sheet").hidden = false;
@@ -551,8 +608,9 @@ function onSheet(e) {
   const t = e.target.closest("button, a");
   if (onSubTap(t)) return;
   // In the practice, with the route picker open, only the route Coach asked for counts.
-  if (S.guide && !S.paused && !(t && t.dataset.route && may("route:" + t.dataset.route))) return;
+  if (S.guide && !S.paused && !(t && ((t.dataset.route && may("route:" + t.dataset.route)) || (t.dataset.target && may("target"))))) return;
   if (t && t.dataset.route) { E.setRoute(S.g, t.dataset.for, t.dataset.route); Snd.sfx("pick"); S.key = ""; }
+  if (t && t.dataset.target) { E.setTarget(S.g, S.g.target === t.dataset.target ? null : t.dataset.target); Snd.sfx("pick"); S.key = ""; }
   if (t && t.id === "quit") { Snd.musicStop(); return; }
   if (t && t.getAttribute("role") === "switch") return;
   if (t || e.target === $("sheet")) { $("sheet").hidden = true; resume(); }
@@ -563,8 +621,8 @@ const routeName = (role) => E.ROUTES[S.g.routes[role]].name;
 function chips(throwing, off) {
   const g = S.g;
   return `<div class="recv4${throwing ? " throw" : ""}">${ORDER.map((role, n) => {
-    const who = g.lineup[IDX[role]];
-    return `<button type="button" ${throwing ? `data-throw="${IDX[role]}"` : `data-role="${role}"`} style="--c:${COLOR[role]}"${off ? " disabled" : ""}><i>${esc(who.tag || String(n + 1))}</i><b>${esc(who.first)}</b><span>${routeName(role)}</span></button>`;
+    const who = g.lineup[IDX[role]], star = g.target === role;
+    return `<button type="button" ${throwing ? `data-throw="${IDX[role]}"` : `data-role="${role}"`} style="--c:${COLOR[role]}"${star ? ' class="tgt"' : ""}${off ? " disabled" : ""}><i>${esc(who.tag || String(n + 1))}</i><b>${star ? "&#9733; " : ""}${esc(who.first)}</b><span>${routeName(role)}</span></button>`;
   }).join("")}</div>`;
 }
 function renderPanel() {
@@ -577,25 +635,32 @@ function renderPanel() {
   // Between plays: bring someone in off the bench, or swap two spots. Not in the practice.
   const subs = S.guide || !E.bench(g).length && g.lineup.some((p) => !p.id) ? "" : '<button type="button" class="subs" id="subs">Subs</button>';
   $("clock").hidden = !(g.mode === "live" && P.phase === "pocket");
+  $("hustle").hidden = !hustleOn(g);
+  $("boostbar").hidden = !!S.guide && S.guide.i < GUIDE_BOOST;
+  // The team plan: one tap for the whole team. In the practice it is on show for the play that teaches it.
+  const side = us ? "o" : "d", plans = !S.guide || S.guide.seg === 1;
+  const top = (words) => `<div class="hintrow">${plans ? `<div class="plan" role="group" aria-label="Team plan"><span>Plan</span>${E.STYLE_IDS.map((id) => `<button type="button" data-style="${id}" aria-pressed="${g.style[side] === id}" title="${esc(E.STYLES[id][side])}">${E.STYLES[id].name}</button>`).join("")}</div>` : `<p class="hint">${words}</p>`}${subs}</div>`;
+  const star = us && g.target ? g.lineup[IDX[g.target]].first : "";
   let h = "";
   S.hint = "";
   if (g.mode === "call" && us) {
-    h = `<div class="hintrow"><p class="hint">Tap a name to pick her route. Then snap.</p>${subs}</div>${chips(false)}
+    h = `${top("Tap a name to pick her route. Then snap.")}${chips(false)}
       <div class="snaprow${S.guide ? " solo" : ""}">${S.guide ? "" : `<button type="button" class="autoqb" id="auto" role="switch" aria-checked="${S.auto}"><b>Auto QB</b><i>${S.auto ? "On" : "Off"}</i></button>`}<button type="button" class="btn solid big" id="snap">Snap the ball</button></div>`;
     S.hint = "TAP A PLAYER TO PICK HER ROUTE";
   } else if (g.mode === "call") {
     const job = (k, name, what) => `<button type="button" data-job="${k}" aria-pressed="${g.role === k}"><b>${name}</b><small>${what}</small></button>`;
-    h = `<div class="hintrow"><p class="hint">Visitors' ball. Pick your job on defense.</p>${subs}</div>
+    h = `${top("Visitors' ball. Pick your job on defense.")}
       <div class="seg">${job("safety", "Safety", "Start deep. Run to the ball when it is thrown.")}${job("rush", "Rusher", "Start 7 yards back. Chase the quarterback.")}</div>
       <button type="button" class="btn solid big" id="snap">Ready</button>`;
+    S.hint = "PICK YOUR JOB AND YOUR PLAN. THEN TAP READY";
   } else if (g.mode === "live" && us) {
-    if (P.phase === "run") { h = `<p class="hint big">Press and hold where she should run.<br>Cut away from the defenders.</p>`; S.hint = "PRESS AND HOLD WHERE SHE SHOULD RUN"; }
+    if (P.phase === "run") { h = `<p class="hint big">Press and hold where she should run.<br>Tap <b>Boost</b> again and again to run faster.</p>`; S.hint = "PRESS AND HOLD WHERE SHE SHOULD RUN"; }
     else {
-      h = `<p class="hint">${P.phase === "air" ? "The ball is in the air…" : auto ? "Auto QB throws when someone gets open. Or tap a name now." : "Tap a name to throw to her. Drag behind the line to move."}</p>${chips(true, P.phase !== "pocket")}`;
-      if (P.phase === "pocket") S.hint = auto ? "AUTO QB IS LOOKING FOR AN OPEN RECEIVER" : "TAP A NAME BELOW TO THROW";
+      h = `<p class="hint">${P.phase === "air" ? "The ball is in the air…" : star ? `She throws to <b>&#9733; ${esc(star)}</b> after her cut, if she is open. Or tap a name now.` : auto ? "Auto QB throws when someone gets open. Or tap a name now." : "Tap a name to throw to her. Drag behind the line to move."}</p>${chips(true, P.phase !== "pocket")}`;
+      if (P.phase === "pocket") S.hint = star ? `WAITING FOR ${star.slice(0, 10).toUpperCase()} TO MAKE HER CUT` : auto ? "AUTO QB IS LOOKING FOR AN OPEN RECEIVER" : "TAP A NAME BELOW TO THROW";
     }
   } else if (g.mode === "live") {
-    h = `<p class="hint big">Press and hold on the field and you run there.<br>${P.phase === "run" ? "Get to the girl with the ball and pull her flag." : g.role === "rush" ? "Get to the quarterback before she throws." : "Watch the quarterback. Run to the ball when she throws."}</p>`;
+    h = `<p class="hint big">Press and hold on the field and you run there. Tap <b>Boost</b> to run faster.<br>${P.phase === "run" ? "Get to the girl with the ball and pull her flag." : g.role === "rush" ? "Get to the quarterback before she throws." : "Watch the quarterback. Run to the ball when she throws."}</p>`;
     S.hint = P.phase === "run" ? "GET TO HER AND PULL THE FLAG" : "PRESS AND HOLD WHERE YOU WANT TO RUN";
   } else if (g.mode === "dead") {
     const r = g.result;
@@ -612,6 +677,8 @@ function renderPanel() {
   // On a short phone a tall panel reaches up over the bottom of the field: keep the move buttons clear of it.
   const lift = 6 + Math.max(0, el.offsetHeight - el.parentNode.clientHeight);
   $("specials").style.bottom = lift + "px";
+  // The Boost button and the team's bar sit just above the move buttons.
+  $("hustle").style.bottom = $("boostbar").style.bottom = ($("specials").offsetHeight ? $("specials").offsetHeight + lift : lift) + 10 + "px";
   view.setPad($("specials").offsetHeight ? $("specials").offsetHeight + lift : 0);
   if (g.mode !== "call" && !S.paused) $("sheet").hidden = true;
 }
@@ -620,7 +687,7 @@ function renderPanel() {
 function renderMoves(g) {
   const el = $("specials"), P = g.play, us = g.poss === "us", live = g.mode === "live", late = live && P.phase !== "pocket" && P.phase !== "pre";
   // In the practice, only the moves Coach is teaching in this play are on show.
-  const taught = S.guide ? [[], ["fire", "turbo"], ["dash"]][S.guide.seg] : null;
+  const taught = S.guide ? [[], [], ["fire", "turbo"], ["dash"]][S.guide.seg] : null;
   const ids = g.mode === "call" || live ? E.SPECIAL_IDS.filter((id) => (E.SPECIALS[id].side === "o") === us && (!taught || taught.includes(id))) : [];
   if (el.dataset.ids !== ids.join()) {
     el.dataset.ids = ids.join();
@@ -655,7 +722,7 @@ function react(g, was) {
   if (g.mode === "live" && P.phase === "pocket") { const left = Math.ceil(E.RULES.CLOCK - P.t); if (left <= 3 && left !== L.tick) { L.tick = left; Snd.sfx("tick"); } } else L.tick = 0;
   if (was.mode === "live" && g.mode === "dead") {
     const r = g.result, good = r.kind === "td" || r.good, ours = good ? us : r.kind === "int" || r.kind === "sack" || r.how === "breakup" ? !us : false;
-    const word = r.kind === "down" && r.how === "out" ? "OUT OF BOUNDS" : r.end === "xp" ? (r.good ? "IT'S GOOD!" : "NO GOOD") : !us && r.kind === "int" ? "PICKED OFF!" : WORD[r.kind];
+    const word = r.kind === "down" && r.how === "out" ? "OUT OF BOUNDS" : r.how === "away" ? "THROWN AWAY" : r.how === "long" ? "TOO FAR!" : r.end === "xp" ? (r.good ? "IT'S GOOD!" : "NO GOOD") : !us && r.kind === "int" ? "PICKED OFF!" : WORD[r.kind];
     view.banner(word, r.first ? "ACROSS MIDFIELD: 3 PLAYS TO SCORE" : r.end === "downs" ? "TURNOVER ON DOWNS" : r.end === "safety" ? "SAFETY: 2 POINTS" : "", ours ? GOLD : good || r.kind === "int" ? "#ff6b61" : "#ffffff", 1.8);
     Snd.musicMood(false);
     if (r.end === "xp") Snd.sfx(r.good ? "good" : "nogood");
@@ -668,7 +735,12 @@ function react(g, was) {
     if (r.first) Snd.sfx("first");
   }
   // Special moves that were just used wait in line for their comic panel (see frame()).
-  while (g.events.length) { S.cuts.push(g.events.shift()); S.key = ""; }
+  // The team boost does not stop the play: the bar flashes, the field shouts it, and everyone lights up.
+  while (g.events.length) {
+    const ev = g.events.shift();
+    if (ev.id === "boost") { Snd.sfx("boost"); view.callOut("TEAM BOOST!", "#8dff6a", 1.6); view.shake(0.3, 3); for (const p of us ? P.off : P.def) view.burst("pep", p); continue; }
+    S.cuts.push(ev); S.key = "";
+  }
 }
 
 // A special move stops the play for a moment and gets a comic panel: the player doing it, close up, and
@@ -720,8 +792,11 @@ function frame(now) {
     const ev = S.cuts.shift();
     if (ev && (g.mode === "live" || g.mode === "call")) startCut(g, ev); else S.cuts.length = 0;
   }
-  const P = g.play, key = [g.mode, g.poss, P.phase, g.idx, g.drive.down, g.drive.phase, g.role, P.armed.fire, S.auto, S.tips, S.guide ? S.guide.i : -1, g.lineup.map((p) => p.id).join(), ...E.SPECIAL_IDS.map((id) => +E.canUse(g, id))].join("|");
+  const P = g.play, key = [g.mode, g.poss, P.phase, g.idx, g.drive.down, g.drive.phase, g.role, P.armed.fire, S.auto, S.tips, g.style.o, g.style.d, g.target, P.pick, S.guide ? S.guide.i : -1, g.lineup.map((p) => p.id).join(), ...E.SPECIAL_IDS.map((id) => +E.canUse(g, id))].join("|");
   if (key !== S.key) { S.key = key; renderPanel(); }
+  // The team's boost bar: how full it is, and lit up while the boost is on.
+  const bar = Math.round(g.boost.bar * 100) + (g.boost.left > 0 ? "on" : "");
+  if (bar !== S.bar) { S.bar = bar; $("boost-fill").style.height = g.boost.bar * 100 + "%"; $("boostbar").classList.toggle("on", g.boost.left > 0); $("hustle").classList.toggle("on", g.boost.left > 0); }
   if (g.mode === "live" && P.phase === "pocket") $("clock-bar").style.width = Math.max(0, 100 * (1 - P.t / E.RULES.CLOCK)) + "%";
   const held = !!S.guide && !!gstep().hold;
   if (S.guide) guidePoint(g);

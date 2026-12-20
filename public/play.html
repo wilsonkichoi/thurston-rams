@@ -121,6 +121,28 @@ button{font:inherit;color:inherit}
 @keyframes sp-nudge{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
 @media(prefers-reduced-motion:reduce){.specials button.ready,.specials button.lit,.sp-label.new,.specials button.ready::after{animation:none}.specials button.ready,.specials button.lit{box-shadow:0 3px 0 #7a5200,0 0 12px 3px #ffe45cb0}}
 @media(max-width:370px){.specials button{flex-direction:column;justify-content:center;text-align:center;gap:2px;padding:4px 2px}.specials img{width:21px;height:21px}.specials small{font-size:10px}}
+/* the team's boost bar at the side of the field, and the round button you tap again and again to fill it */
+.boostbar{position:absolute;left:6px;bottom:70px;width:24px;height:min(40%,210px);min-height:96px;transform-origin:50% 100%;border-radius:12px;border:2px solid #ffffffb0;background:#081633d9;overflow:hidden;pointer-events:none;box-shadow:0 3px 0 #0008}
+.boostbar i{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(0deg,#3fd64a,#8dff6a 55%,#f2ff7a);transition:height .12s ease-out}
+.boostbar span{position:absolute;inset:0;z-index:1;display:grid;place-items:center;writing-mode:vertical-rl;text-orientation:upright;font:700 10px/1 Silkscreen,"Barlow Condensed",sans-serif;letter-spacing:2px;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000,0 1px 0 #000}
+.boostbar.hit{animation:bar-hit .16s ease-out}
+.boostbar.on,.boostbar.on.hit{border-color:#fff;animation:bar-on .4s ease-in-out infinite}
+.boostbar.on i{background:linear-gradient(0deg,#f2c81e,#fff27a)}
+@keyframes bar-hit{0%{transform:scale(1.2,1.06)}100%{transform:none}}
+@keyframes bar-on{0%,100%{box-shadow:0 0 0 0 #8dff6a00,0 3px 0 #0008}50%{box-shadow:0 0 18px 7px #8dff6ae6,0 3px 0 #0008}}
+.hustle{position:absolute;right:8px;bottom:70px;z-index:2;width:84px;height:84px;border-radius:50%;border:4px solid #fff;background:radial-gradient(circle at 35% 28%,#d9ff7a,#3fd64a 58%,#1f9a35);color:#06250e;cursor:pointer;display:grid;place-content:center;justify-items:center;gap:1px;line-height:1;box-shadow:0 6px 0 #0d5a1c,0 0 0 4px #081633aa;touch-action:none;-webkit-tap-highlight-color:transparent}
+.hustle b{font:700 14px/1 Silkscreen,"Barlow Condensed",sans-serif}
+.hustle small{font:700 11px/1 Barlow,sans-serif}
+.hustle::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:4px solid #d9ff7a;opacity:0;pointer-events:none}
+.hustle.hit{animation:hu-hit .18s ease-out}
+.hustle.hit::after{animation:hu-ring .32s ease-out}
+.hustle.on{background:radial-gradient(circle at 35% 28%,#fffbd0,#ffd93b 58%,#f29a1e);box-shadow:0 6px 0 #7a5200,0 0 22px 8px #ffe45cd9}
+@keyframes hu-hit{0%{transform:translateY(5px) scale(.86);filter:brightness(1.7)}60%{transform:translateY(0) scale(1.1);filter:brightness(1.25)}100%{transform:none;filter:none}}
+@keyframes hu-ring{0%{opacity:.95;transform:scale(1)}100%{opacity:0;transform:scale(1.75)}}
+@media(prefers-reduced-motion:reduce){.boostbar.on{animation:none;box-shadow:0 0 14px 5px #8dff6ac0}.hustle.hit{animation:hu-flash .18s}.hustle.hit::after{animation:none}}
+@keyframes hu-flash{0%{filter:brightness(1.7)}100%{filter:none}}
+.hustle.g-on{position:absolute}
+@media(max-height:620px){.hustle{width:72px;height:72px}}
 .panelwrap{position:relative;height:176px;background:#081633;border-top:1px solid var(--line)}
 .panel{position:absolute;left:0;right:0;bottom:0;min-height:100%;padding:8px 10px max(10px,env(safe-area-inset-bottom));display:grid;gap:8px;align-content:start;background:#081633}
 .panel.dead{border-top:1px solid var(--line);box-shadow:0 -14px 30px #000a;border-radius:16px 16px 0 0;padding-top:14px}
@@ -208,6 +230,22 @@ button{font:inherit;color:inherit}
 .subs-in h4{margin:10px 0 6px;font:800 16px "Barlow Condensed",sans-serif;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
 .subs-in .btn.big{margin-top:10px}
 .hintrow{display:flex;align-items:center;justify-content:center;gap:10px;min-height:26px}
+/* the team plan: Safe, Balanced or Bold, one tap for the whole team */
+.plan{flex:1;display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:5px;align-items:center}
+.plan span{font:700 10px Silkscreen,"Barlow Condensed",sans-serif;color:var(--mute);text-transform:uppercase;padding-right:2px}
+.plan button{min-height:34px;border-radius:9px;border:2px solid var(--line);background:var(--deep);font:800 16px "Barlow Condensed",sans-serif;letter-spacing:.02em;cursor:pointer;padding:0 2px}
+.plan button[aria-pressed=true]{border-color:var(--gold);background:var(--gold);color:#0f1a2e}
+.hintrow .subs{min-height:34px}
+@media(max-width:370px){.plan span{display:none}.plan{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.plan button{font-size:15px}.hintrow{gap:6px}}
+/* the receiver you told your quarterback to throw to */
+.recv4 button.tgt{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold),0 0 12px 2px #f2c81e99}
+.recv4 button.tgt b{color:var(--gold)}
+.target{display:grid;grid-template-columns:40px minmax(0,1fr);gap:8px;align-items:center;text-align:left;width:100%;margin:0 0 8px;min-height:58px;padding:6px 8px;border-radius:12px;border:2px solid var(--gold);background:var(--bg);cursor:pointer;line-height:1.2}
+.target i{font-style:normal;font-size:28px;line-height:1;text-align:center;color:var(--gold)}
+.target b{display:block;font:800 19px "Barlow Condensed",sans-serif}
+.target small{display:block;color:var(--mute);font-size:12.5px;margin-top:2px}
+.target[aria-pressed=true]{background:var(--gold);color:#0f1a2e}
+.target[aria-pressed=true] i,.target[aria-pressed=true] small{color:#0f1a2e}
 .subs{flex:none;font:700 11px Silkscreen,"Barlow Condensed",sans-serif;min-height:26px;padding:0 10px;border-radius:8px;border:2px solid var(--line);background:var(--deep);color:var(--gold);cursor:pointer}
 .snaprow.solo{grid-template-columns:1fr}
 .ready-note{margin:0;padding:12px 16px;border-radius:14px;background:var(--gold);color:#0f1a2e;font-size:16px}
