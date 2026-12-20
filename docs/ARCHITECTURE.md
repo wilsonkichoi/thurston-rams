@@ -48,10 +48,10 @@ flowchart LR
 | Worker | Routes every request, adds security headers, guards Squad, Photos and everything else that is for invited people | `src/index.js` |
 | Sign-in | Email address and a 6-digit code, through Cognito | `src/auth.js`, `aws/cognito.yaml` |
 | Invite list | Which email addresses may come in, and as what: parent, player or guest. Managed by the coach on the site; a parent or a player can add a few view-only guests. | `src/members.js`, stored in R2 |
-| Private storage | Photos, the roster, player bios, the invite list and coach list, team notes, the game's scores. No public address. The full list is in [`AGENTS.md`](../AGENTS.md) under "Where the data lives". | R2 bucket `rams-photos` |
+| Private storage | Photos, the roster, player bios, the invite list and coach list, team notes, the game's scores and the names people typed for its leaderboard. No public address. The full list is in [`AGENTS.md`](../AGENTS.md) under "Where the data lives". | R2 bucket `rams-photos` |
 | Team helper | Chatbot that answers from the schedule, a rules digest and team notes | `src/chat.js`, `src/rules.js`, Workers AI |
 | Roster | Names and grades, plus an optional email address per player for her own sign-in (sent to coaches only). Edited by the coach on the site. Only sent to signed-in, invited members. | R2 `team/roster.json` |
-| Game | Rams Drive, a flag football game on the league's field and rules. Runs in the browser and is public: visitors play with made-up names; signed-in, invited members get the roster's players and save their results. The leaderboard is on the home page: with names for signed-in members, numbers only for everyone else. | `public/play.html`, `public/game/`, `src/game.js`, scores in R2 `game/scores.json` |
+| Game | Rams Drive, a flag football game on the league's field and rules. Runs in the browser and is public: visitors play with made-up names; signed-in, invited members, guests too, get the roster's players and save their results. The leaderboard is on the home page: with names for signed-in members, numbers only for everyone else. A signed-in person may type a first and last name for their own row. | `public/play.html`, `public/game/`, `src/game.js`, `src/names.js`, scores in R2 `game/scores.json`, typed names in R2 `access/names.json` |
 | Deploy | Every push to `main` publishes the site | `.github/workflows/deploy.yml` |
 | Tests | Run on every pull request and on every push to `main`. The deploy does not wait for them, so check they passed on the pull request before merging. | `.github/workflows/test.yml`, `test/` |
 
@@ -162,7 +162,7 @@ sequenceDiagram
     W-->>P: the squad
     Note over P: plays with the real squad
     P->>W: the finished game's result
-    W->>S: add it to this person's totals (not for a guest)
+    W->>S: add it to this person's totals (a guest's too)
   end
 ```
 
@@ -180,11 +180,11 @@ sequenceDiagram
   P->>W: show the leaderboard
   W->>S: read the totals (kept per sign-in address, no names)
   alt signed-in, invited member
-    W->>S: read the roster and the invite list
+    W->>S: read the roster, the invite list and the typed names
     W-->>P: the board with names, worked out on the spot
   else everyone else
     W-->>P: the same rows, numbers only (each shows as "Rams player")
   end
 ```
 
-Names are never stored with the scores. They are put together on every read, so a renamed or removed player, or someone taken off the invite list, is right at once.
+Names are never stored with the scores. They are put together on every read, so a renamed or removed player, or someone taken off the invite list, is right at once. A row's name is the first and last name that person typed for themselves (optional, for every signed-in person, kept in `access/names.json`), or a player's roster name, or the part of the email address before the @.

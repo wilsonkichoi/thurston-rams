@@ -49,8 +49,8 @@ drawFilters();drawList();
 // ---- Players. The roster comes from the server, and only for signed-in team members.
 const PLAYERS=[];
 let MEMBERS={coaches:[],fixedCoaches:[],invited:[]};
-let ME={ready:false,loginReady:false,signedIn:false,member:false,admin:false,type:'',email:'',chat:false};
-// Guests may look, but not add or change anything.
+let ME={ready:false,loginReady:false,signedIn:false,member:false,admin:false,type:'',email:'',chat:false,first:'',last:'',name:'',fallback:''};
+// Guests may look, and play the game for the leaderboard, but not add or change anything else.
 const canAdd=()=>ME.member&&ME.type!=='guest';
 // Parents and players may invite guests. (Coaches use the invite list.)
 const hasGuests=()=>ME.type==='parent'||ME.type==='player';
@@ -206,9 +206,30 @@ const drawAccount=()=>{
   $('foot-note').textContent=ME.signedIn?`Signed in as ${ME.email}. The squad and photos are for team families only.`:'The schedule is open to everyone. The squad and photos are for team families, after sign-in.';
   $('admin').hidden=!ME.admin;$('nav-coach').hidden=!ME.admin;
   $('guests').hidden=$('nav-guests').hidden=!hasGuests();
-  // The game (play.html) is for everyone. Members play with the squad and get on the leaderboard.
-  if(ME.member)$('drive-who').textContent=ME.type==='guest'?'You play with our own squad. Guests can play, but their results are not saved on the leaderboard.':'You play with our own squad, and your results go on the team leaderboard.';
+  // The game (play.html) is for everyone. Everyone signed in and on the team's list, guests too, plays with the squad and gets on the leaderboard.
+  if(ME.member)$('drive-who').textContent='You play with our own squad, and your results go on the team leaderboard.';
+  drawYou();
 };
+// ---- Your name on the leaderboard. Optional, and for everyone who is signed in and on the team's list. ----
+// Without one the board shows a player's roster name, or the part of the email address before the @.
+const drawYou=()=>{const el=$('board-you');el.hidden=!ME.member;
+  if(ME.member)el.innerHTML=`On the leaderboard you are <b>${esc(ME.name)}</b>. <button type="button" class="lb-more" data-name>${ME.first||ME.last?'Change your name':'Add your name'}</button>`};
+const nameDialog=$('name-dialog');
+const openName=()=>{if(!ME.member)return;
+  $('name-first').value=ME.first;$('name-last').value=ME.last;
+  $('name-hint').textContent=`Leave both empty and the leaderboard shows ${ME.fallback}.`;
+  say('name-status','');nameDialog.showModal();$('name-first').focus()};
+$('name-close').onclick=()=>nameDialog.close();
+let nameBusy=false;
+$('name-form').onsubmit=async e=>{e.preventDefault();if(nameBusy)return;
+  nameBusy=true;say('name-status','Saving…');
+  try{ME={...ME,...await api('/api/me',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({first:$('name-first').value,last:$('name-last').value})})};
+    nameDialog.close();drawYou();loadBoard()}
+  catch(err){say('name-status',err.message)}
+  nameBusy=false};
+// The game page links here ("/#your-name") to change the name.
+const nameFromHash=()=>{if(location.hash!=='#your-name')return;history.replaceState(null,'','#drive');$('drive').scrollIntoView();openName()};
+addEventListener('hashchange',nameFromHash);
 // ---- The game's leaderboard. Signed-in team members get names; everyone else gets the numbers only. ----
 let BOARD=null,BSORT='wins',BALL=false;
 const BTOP=5; // the home page shows this many rows until asked for all of them
@@ -224,7 +245,7 @@ const drawBoard=()=>{
   el.innerHTML=`<table class="lb-table"><thead><tr><th></th><th>Player</th><th>W-L</th><th>Points</th><th>TDs</th></tr></thead><tbody>${rows.map(r=>
     `<tr${r.you?' class="you"':''}><td>${r.place}</td><td>${named?esc(r.name)+(r.you?'<i>you</i>':''):'<span class="hid">Rams player</span>'}</td><td><${big('wins')}>${r.w}-${r.l}${r.t?'-'+r.t:''}</${big('wins')}></td><td><${big('points')}>${r.pf}</${big('points')}></td><td>${r.td}</td></tr>`).join('')}</tbody></table>
     ${all.length>BTOP?`<button type="button" class="lb-more" id="board-more" aria-expanded="${BALL}">${BALL?'Show the top '+BTOP:'Show all '+all.length}</button>`:''}
-    <p class="lb-note">${BSORT==='points'?'Most points scored first.':'Most wins first, then points difference.'} ${named?(ME.type==='guest'?'Guests can play, but their results are not saved.':'Only team families see the names.'):'Names are shown to signed-in team families only, and only their results count.'}</p>`;
+    <p class="lb-note">${BSORT==='points'?'Most points scored first.':'Most wins first, then points difference.'} ${named?'Only people signed in to the team site see the names.':'Names are shown to signed-in team families only, and only their results count.'}</p>`;
 };
 $('board-sort').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;BSORT=b.dataset.sort;for(const x of $('board-sort').children)x.setAttribute('aria-pressed',x===b);drawBoard()});
 $('board').addEventListener('click',e=>{if(e.target.closest('#board-more')){BALL=!BALL;drawBoard()}});
@@ -241,6 +262,7 @@ const start=async()=>{
   initChat();
   // Sent here from the game page to sign in: open the dialog, or go straight back if already in.
   if(location.hash==='#play-signin'){if(ME.member)location.replace('/play');else if(!ME.signedIn&&ME.loginReady)openSignin()}
+  nameFromHash();
 };
 
 // ---- Sign in: email address, then the code we email. No passwords. ----
@@ -259,6 +281,7 @@ const signinStep=(step,note='')=>{
 const openSignin=()=>{$('signin-code').value='';signin.showModal();signinStep('email')};
 document.addEventListener('click',async e=>{
   if(e.target.closest('[data-signin]'))openSignin();
+  if(e.target.closest('[data-name]'))openName();
   if(e.target.closest('[data-signout]')){await authPost('/auth/logout',{});location.reload()}
 });
 $('signin-close').onclick=()=>signin.close();

@@ -5,7 +5,8 @@
 // Members only: the Squad (roster, player pages) and Photos, plus changing the helper's notes.
 //   "Member" = signed in through Amazon Cognito (src/auth.js) AND on the invite
 //   list (src/members.js), or a coach. Nothing private is in ./public or anywhere in the code.
-//   Members have a type: coach, parent, player or guest. A guest may look and nothing else.
+//   Members have a type: coach, parent, player or guest. A guest may look, play the game for the
+//   leaderboard and set their own leaderboard name, and nothing else.
 //   A parent or a player may invite guests (/api/guests).
 //
 // Storage (R2 bucket bound as PHOTOS):
@@ -17,6 +18,7 @@
 //   team/roster.json          the roster (src/team.js); a player's email is only sent to coaches
 //   kb/notes.json             the team helper's notes
 //   game/scores.json          the game's leaderboard (src/game.js)
+//   access/names.json         the name each person typed for themselves, for the leaderboard (src/names.js)
 // Coaches (admins) can do everything. A player's "editors" can change that player's
 // nickname, bio and photo. Admins set who the editors are. A guest is never an editor.
 
@@ -25,6 +27,7 @@ import { roleOf, readMembers, updateMembers, setPeople, membersView, cleanEmail,
 import { handleChat, handleKb } from "./chat.js";
 import { readRoster, saveRoster, dropRosterEmails } from "./team.js";
 import { handleGame, publicBoard } from "./game.js";
+import { readNames, displayName, saveName, dropNames } from "./names.js";
 
 const MAX_IMAGE = 10 * 1024 * 1024;
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -91,12 +94,19 @@ async function handle(request, env, url, user) {
     const email = user ? user.email : "";
     const role = await roleOf(env, email);
     const isAdmin = role.admin;
-    const guest = role.type === "guest"; // may look, may not add or change anything
+    const guest = role.type === "guest"; // may look and play the game; may not add or change anything else
     const noStore = { headers: { "cache-control": "no-store" } };
 
     // ---- Open to everyone ----
     if (path === "/api/me" && method === "GET") {
-      return Response.json({ loginReady: !!cognitoConfig(env), signedIn: !!email, email, member: role.member, admin: isAdmin, type: role.type, chat: !!env.AI }, noStore);
+      // For someone on the team's list: the name they typed for the leaderboard, and what the board shows for them.
+      let mine = {};
+      if (role.member && env.PHOTOS) {
+        const [names, roster] = await Promise.all([readNames(env), readRoster(env)]);
+        // "fallback" is what the board shows when both are empty: her roster name, or the start of the address.
+        mine = { first: (names[email] || {}).first || "", last: (names[email] || {}).last || "", name: displayName(email, names, roster), fallback: displayName(email, {}, roster) };
+      }
+      return Response.json({ loginReady: !!cognitoConfig(env), signedIn: !!email, email, member: role.member, admin: isAdmin, type: role.type, chat: !!env.AI, ...mine }, noStore);
     }
     if (path === "/api/chat" && method === "POST") return handleChat(request, env, { email, member: role.member && !guest });
     // The game's leaderboard for the home page, numbers only: no names for anyone who is not a signed-in member.
@@ -114,10 +124,21 @@ async function handle(request, env, url, user) {
       return handleKb(request, env, { email, admin: isAdmin });
     }
 
-    // The game's leaderboard. Everyone invited can read it; a guest's results are not saved.
+    // Your own name for the leaderboard: { first, last }, both optional. Everyone on the list may set
+    // theirs, a guest too. Nobody can set anyone else's.
+    if (path === "/api/me" && method === "PUT") {
+      if (!env.PHOTOS) return new Response("Storage isn't set up yet", { status: 503 });
+      const allowed = new Set([...Object.keys((await readMembers(env)).approved), ...(await adminList(env))]);
+      const saved = await saveName(env, email, await request.json().catch(() => null), allowed);
+      if (saved.error) return bad(saved.error);
+      const roster = await readRoster(env);
+      return Response.json({ first: saved.first, last: saved.last, name: displayName(email, saved.names, roster), fallback: displayName(email, {}, roster) }, noStore);
+    }
+
+    // The game's leaderboard. Everyone invited can read it and is on it, a guest too.
     if (path === "/api/game") {
       if (!env.PHOTOS) return new Response("Storage isn't set up yet", { status: 503 });
-      return handleGame(request, env, { email, guest, infoOf: (id) => readInfo(env, id) });
+      return handleGame(request, env, { email });
     }
 
     // A parent's or a player's own guests (a coach can use it too). { email } to add or remove one.
@@ -357,8 +378,11 @@ async function unlinkEditors(env, by, emails) {
 
 // After an invite list change: a player's email that is no longer invited comes off the roster too,
 // so a later roster save can't quietly let that address back in.
+// The same goes for the leaderboard name that person typed.
 async function forgetUninvited(env, by, m) {
-  await dropRosterEmails(env, by, new Set([...Object.keys(m.approved), ...(await adminList(env))]));
+  const allowed = new Set([...Object.keys(m.approved), ...(await adminList(env))]);
+  await dropRosterEmails(env, by, allowed);
+  await dropNames(env, allowed);
 }
 
 async function deletePlayerPhotos(env, id) {
