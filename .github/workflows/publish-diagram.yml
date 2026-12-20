@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     # The token lives in this environment, which only the main branch may use,
     # so a workflow on any other branch cannot read it.
-    environment: pages-diagram
+    environment: pages-deploy
     steps:
       # Actions pinned to exact commits (tags can be moved; a commit can't).
       - name: Check out this repo

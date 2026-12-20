@@ -170,7 +170,7 @@ AI tools working on this repo have had no AWS or Cloudflare credentials, and tha
 
 **GitHub:**
 - Merge pull requests. A merge is a production deploy.
-- Create or replace the token that publishes the diagram, and keep it in the `pages-diagram` environment, which only `main` may use (secret `PAGES_DEPLOY_PAT`; steps in `docs/DIAGRAM.md`). AI tools must never be given the token's value.
+- Create or replace the token that publishes the diagram, and keep it in the `pages-deploy` environment, which only `main` may use (secret `PAGES_DEPLOY_PAT`; steps in `docs/DIAGRAM.md`). AI tools must never be given the token's value.
 
 ## Why it is built this way
 

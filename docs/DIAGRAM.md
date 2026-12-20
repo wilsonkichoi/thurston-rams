@@ -23,8 +23,8 @@ The file in this repo is the only one to edit. A GitHub Action here, [`.github/w
 Writing to another repo needs a token. This is the one secret the diagram needs, and it is kept out of the repo:
 
 - The token is a GitHub fine-grained personal access token, limited to the `wilsonkichoi.github.io` repository, with "Contents: Read and write" and nothing else.
-- It is stored as the secret `PAGES_DEPLOY_PAT` in a GitHub environment named `pages-diagram`, not as a plain repository secret. The environment allows the `main` branch only, so a workflow on any other branch cannot read the token. Keep it that way: do not move the token to a repository secret, and do not add other branches to the environment.
-- Setting it up is a job for the owner (see "Steps only a human can do" in [`AGENTS.md`](../AGENTS.md)): repo Settings > Environments > New environment `pages-diagram` > Deployment branches and tags: "Selected branches and tags", add `main` > Environment secrets: add `PAGES_DEPLOY_PAT`.
+- It is stored as the secret `PAGES_DEPLOY_PAT` in a GitHub environment named `pages-deploy`, not as a plain repository secret. The environment allows the `main` branch only, so a workflow on any other branch cannot read the token. Keep it that way: do not move the token to a repository secret, and do not add other branches to the environment.
+- Setting it up is a job for the owner (see "Steps only a human can do" in [`AGENTS.md`](../AGENTS.md)): repo Settings > Environments > New environment `pages-deploy` > Deployment branches and tags: "Selected branches and tags", add `main` > Environment secrets: add `PAGES_DEPLOY_PAT`.
 - When the token expires, the run fails with a red mark on the Actions tab and the published page stops following this file. Make a new token with the same limits and replace the secret.
 
 ## The idea
