@@ -1,6 +1,8 @@
 # How the Rams site fits together
 
-The browser only ever talks to the Cloudflare Worker. The Worker serves the public pages, guards everything private, and calls the other services.
+For anything about the team, the browser only ever talks to the Cloudflare Worker. The Worker serves the public pages and the game, guards everything private, and calls the other services.
+
+The one thing the browser fetches from somewhere else is the lettering: the pages load their fonts from Google Fonts. Nothing about the team goes there.
 
 An animated version of these diagrams, with the data moving step by step, is in [`architecture.html`](architecture.html). GitHub shows HTML files as code, so view it live at <https://wilsonkichoi.github.io/rams-architecture.html>.
 
@@ -10,12 +12,13 @@ An animated version of these diagrams, with the data moving step by step, is in 
 flowchart LR
   person["Browser<br/>visitor or team family"]
   inbox["Email inbox"]
+  fonts["Google Fonts<br/>lettering only"]
 
   subgraph cf["Cloudflare"]
     worker["Worker<br/>src/index.js"]
-    pages["Public pages<br/>public/"]
+    pages["Public pages and the game<br/>public/"]
     ai["Workers AI<br/>language model"]
-    r2[("Private storage (R2)<br/>photos, bios,<br/>invite list, team notes")]
+    r2[("Private storage (R2)<br/>photos, roster, bios,<br/>invite list, team notes,<br/>game scores")]
   end
 
   subgraph aws["AWS"]
@@ -24,11 +27,12 @@ flowchart LR
 
   subgraph gh["GitHub"]
     repo["Repo, main branch"]
-    actions["Actions<br/>deploy.yml"]
+    actions["Actions<br/>deploy.yml, test.yml"]
   end
 
   person <-->|"every request"| worker
-  worker -->|"page, script, schedule"| pages
+  person -.->|"fonts"| fonts
+  worker -->|"pages, scripts, schedule, game"| pages
   worker <-->|"read and write"| r2
   worker <-->|"question in, answer out"| ai
   worker <-->|"send code, check code,<br/>verify tokens"| cognito
@@ -40,15 +44,16 @@ flowchart LR
 
 | Part | What it does | Where |
 |---|---|---|
-| Public pages | Home, schedule, chat box. No player names. | `public/` |
-| Worker | Routes every request, adds security headers, guards Squad and Photos | `src/index.js` |
+| Public pages | Home, schedule, chat box, the game and its leaderboard without names. No player names. Fonts come from Google Fonts. | `public/` |
+| Worker | Routes every request, adds security headers, guards Squad, Photos and everything else that is for invited people | `src/index.js` |
 | Sign-in | Email address and a 6-digit code, through Cognito | `src/auth.js`, `aws/cognito.yaml` |
 | Invite list | Which email addresses may come in, and as what: parent, player or guest. Managed by the coach on the site; a parent or a player can add a few view-only guests. | `src/members.js`, stored in R2 |
-| Private storage | Photos, player bios, invite list, team notes. No public address. | R2 bucket `rams-photos` |
+| Private storage | Photos, the roster, player bios, the invite list and coach list, team notes, the game's scores. No public address. The full list is in [`AGENTS.md`](../AGENTS.md) under "Where the data lives". | R2 bucket `rams-photos` |
 | Team helper | Chatbot that answers from the schedule, a rules digest and team notes | `src/chat.js`, `src/rules.js`, Workers AI |
 | Roster | Names and grades, plus an optional email address per player for her own sign-in (sent to coaches only). Edited by the coach on the site. Only sent to signed-in, invited members. | R2 `team/roster.json` |
-| Game | Rams Drive, a flag football game on the league's field and rules. Runs in the browser and is public: visitors play with made-up names; signed-in, invited members get the roster's players and a leaderboard. | `public/play.html`, `public/game/`, `src/game.js`, scores in R2 `game/scores.json` |
+| Game | Rams Drive, a flag football game on the league's field and rules. Runs in the browser and is public: visitors play with made-up names; signed-in, invited members get the roster's players and save their results. The leaderboard is on the home page: with names for signed-in members, numbers only for everyone else. | `public/play.html`, `public/game/`, `src/game.js`, scores in R2 `game/scores.json` |
 | Deploy | Every push to `main` publishes the site | `.github/workflows/deploy.yml` |
+| Tests | Run on every pull request and on every push to `main`. The deploy does not wait for them, so check they passed on the pull request before merging. | `.github/workflows/test.yml`, `test/` |
 
 ## Signing in
 
@@ -136,4 +141,50 @@ sequenceDiagram
   W->>S: write the note
 ```
 
-The model never sees the roster and can't save anything itself. A note is only stored after a member presses Save.
+The model never sees the roster and can't save anything itself. A note is only stored after a member presses Save. Guests can ask, but can't change the notes.
+
+## Playing Rams Drive
+
+The game runs in the browser. The Worker only hands out the game's files, the squad for people who are allowed to see it, and the leaderboard.
+
+```mermaid
+sequenceDiagram
+  actor P as Anyone
+  participant W as Worker
+  participant S as Storage (R2)
+  P->>W: open /play
+  W-->>P: the game's page and scripts (no names in them)
+  alt visitor, not signed in as a team member
+    Note over P: plays with made-up names, nothing is saved
+  else signed-in, invited member
+    P->>W: who is on the squad? (with the sign-in cookie)
+    W->>S: still invited? then read the roster
+    W-->>P: the squad
+    Note over P: plays with the real squad
+    P->>W: the finished game's result
+    W->>S: add it to this person's totals (not for a guest)
+  end
+```
+
+Players' abilities in the game (Speed, Arm, Hands, Defense) are dealt by chance in the browser for each game. They never come from the roster and are never sent to the Worker or stored. "Show me how", the guided practice, saves nothing either.
+
+The Worker checks that a result is one a real game can produce and takes at most one a minute per person. The game runs in the browser, so this is enough for a team's own board and is not cheat-proof.
+
+## The leaderboard on the home page
+
+```mermaid
+sequenceDiagram
+  actor P as Anyone
+  participant W as Worker
+  participant S as Storage (R2)
+  P->>W: show the leaderboard
+  W->>S: read the totals (kept per sign-in address, no names)
+  alt signed-in, invited member
+    W->>S: read the roster and the invite list
+    W-->>P: the board with names, worked out on the spot
+  else everyone else
+    W-->>P: the same rows, numbers only (each shows as "Rams player")
+  end
+```
+
+Names are never stored with the scores. They are put together on every read, so a renamed or removed player, or someone taken off the invite list, is right at once.

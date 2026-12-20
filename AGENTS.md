@@ -31,7 +31,8 @@ Live at `https://thurston-rams.42init.workers.dev`.
 - Cloudflare Workers AI (binding `AI`) for the chatbot. Model name is the `CHAT_MODEL` var.
 - Cloudflare rate limit bindings: `CHAT_LIMIT` (8 a minute) and `AUTH_LIMIT` (5 a minute).
 - Amazon Cognito user pool in `us-east-1`, created by `aws/cognito.yaml` (CloudFormation stack `thurston-rams-login`).
-- GitHub Actions (`.github/workflows/deploy.yml`) runs `wrangler deploy` on every push to `main`.
+- GitHub Actions (`.github/workflows/deploy.yml`) runs `wrangler deploy` on every push to `main`. `.github/workflows/test.yml` runs the tests on every pull request and on every push to `main`. The deploy does not wait for the tests, so check them on the pull request before merging.
+- Google Fonts for the lettering, loaded by the browser from `public/index.html` and `public/play.html`. It is the only thing a page loads from outside the site (the CSP in `src/index.js` allows nothing else).
 
 ## File map
 
@@ -67,7 +68,7 @@ Live at `https://thurston-rams.42init.workers.dev`.
 - `/api/players`, `/api/photos`, `/photos/*`: members.
 - `GET /api/board`: public; the game's leaderboard as numbers only (wins, losses, points, touchdowns), no names.
 - `/api/game`: members; the game's leaderboard. `GET` reads it. `POST` adds one finished game (`{ us, them, comp, att, yds, td, int, pulls, sacks, picks }`) to the sender's totals: not for guests, checked for values a real game can produce, and at most one a minute per person.
-- `/api/members`: admin; read the invite list and coach list (`GET`), or save the whole list at once (`PUT` with `people: [{ email, type, players }]` and `seen: [emails]`). `type` is `coach`, `parent`, `player` or `guest`; `players` are the player pages that person may edit (ignored for a guest); `seen` is the list as the coach's page loaded it, so a guest a parent added in the meantime is not dropped by the save.
+- `/api/members`: admin; read the invite list and coach list (`GET`), or save the whole list at once (`PUT` with `people: [{ email, type, players }]` and `seen: [emails]`). `type` is `coach`, `parent`, `player` or `guest`; `players` are the player pages that person may edit (ignored for a guest); `seen` is the list as the coach's page loaded it, so a guest a parent added in the meantime is not dropped by the save. An older `POST` with `{ invite, remove, coach, uncoach }` lists is still in the code; the page no longer uses it.
 - `/api/guests`: parents, players and coaches; that person's own guests. `GET` lists them, `POST { email }` adds one, `DELETE { email }` removes one. At most 8 per person. Changes take effect at once.
 - `PUT /api/roster`: admin; replace the roster. Removing a player deletes that player's bio and photo. A player's email, if given, is put on the invite list and made an editor of that player's own page.
 
@@ -155,7 +156,7 @@ AI tools working on this repo have had no AWS or Cloudflare credentials, and tha
 **AWS console (account owner):**
 - Create or update the CloudFormation stack from `aws/cognito.yaml` (stack `thurston-rams-login`, region `us-east-1`). Any edit to that file does nothing until the owner updates the stack. Keep the `EmailCodes` parameter `on`.
 - If the pool is ever recreated, copy the new `UserPoolId` and `ClientId` outputs into `wrangler.jsonc`. Existing accounts are lost and everyone signs in again as new.
-- Optional: move email sending to Amazon SES (the `SenderEmail` parameter) if Cognito's built-in sender, about 50 emails a day, becomes too tight.
+- Optional: move email sending to Amazon SES (the `SenderEmail` parameter) if Cognito's built-in sender, 50 emails a day for the whole AWS account, becomes too tight.
 
 **Cloudflare dashboard (account owner):**
 - Create or rotate the API token and set the GitHub secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
