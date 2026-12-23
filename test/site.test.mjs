@@ -143,6 +143,28 @@ test("nobody can tell from the sign-in whether an address is invited", async () 
   assert.equal(flows().length, 0, "a finished sign-in leaves nothing behind");
 });
 
+test("codes are limited per address, the same way for invited and other addresses", async () => {
+  const env = makeEnv(), DAY = 24 * 60 * 60 * 1000;
+  const ask = async (email) => { const r = await browser(worker, env).json("/auth/start", { email }); return [r.status, await r.json()]; };
+  const rewind = (ms) => { for (const [k, v] of env.PHOTOS.store) if (k.startsWith("access/asks/")) env.PHOTOS.put(k, JSON.stringify(JSON.parse(v.body).map((t) => t - ms))); };
+  const both = async (status, why) => {
+    const a = await ask("coach@example.com"), b = await ask("stranger@example.com");
+    assert.deepEqual(a, b, why);
+    assert.equal(a[0], status, why);
+  };
+  const before = cognito.sent.length;
+  for (let i = 0; i < 5; i++) await both(200, `code ${i + 1}`);
+  await both(429, "at most 5 an hour");
+  rewind(61 * 60 * 1000);
+  for (let i = 0; i < 5; i++) await both(200, `code ${i + 6}`);
+  rewind(61 * 60 * 1000);
+  await both(429, "at most 10 a day");
+  assert.equal(cognito.sent.length - before, 10);
+  assert.doesNotMatch([...env.PHOTOS.store.keys()].join(" "), /stranger/, "a typed address isn't stored");
+  rewind(DAY);
+  await both(200, "and the next day it works again");
+});
+
 test("with the locked app client, only the site can use Cognito and sign-in works as before", async () => {
   const env = makeEnv({ ...LOCKED, ADMIN_EMAILS: "locked@example.com" }), email = "locked@example.com";
   const before = makeEnv({ ADMIN_EMAILS: email });
@@ -870,4 +892,34 @@ test("taking someone off the list also forgets their game results, however they 
   assert.deepEqual(left(), ["coach", "dad", "mum"], "a player's address taken off the roster");
   await savePeople(coach, [{ email: "mum@example.com", type: "parent" }], ["mum@example.com", "dad@example.com"]);
   assert.deepEqual(left(), ["coach", "mum"], "removed on the invite list");
+});
+
+test("a coach's page left open can't bring back someone removed since", async () => {
+  const env = makeEnv();
+  const coach = browser(worker, env);
+  await coach.signIn(cognito, "coach@example.com");
+  const list = async () => { const d = await (await coach.call("/api/members")).json(); return { invited: d.invited.map((x) => x.email), coaches: d.coaches }; };
+  const row = (n, type = "parent") => ({ email: `${n}@example.com`, type, players: n === "dad" ? ["sam-sample"] : [] });
+  const open = [row("coach", "coach"), row("helper", "coach"), row("mum"), row("dad")], shown = open.map((p) => p.email);
+  await savePeople(coach, open);
+  await savePeople(coach, [open[0], open[2]], shown); // on another device: helper and dad are removed
+  const d = await (await savePeople(coach, [...open, row("new")], shown)).json(); // the old page is saved
+  assert.deepEqual(d.stale, ["helper@example.com", "dad@example.com"]);
+  assert.deepEqual(await list(), { invited: ["coach@example.com", "mum@example.com", "new@example.com"], coaches: ["coach@example.com"] });
+  assert.deepEqual(JSON.parse(env.PHOTOS.dump("players/sam-sample.json") || "{}").editors || [], []);
+  // Adding someone on purpose, from a page that shows the list as it is, works.
+  await savePeople(coach, [open[0], open[2], row("dad")], ["coach@example.com", "mum@example.com", "new@example.com"]);
+  assert.ok((await list()).invited.includes("dad@example.com"));
+
+  // The same through the roster's email column.
+  const roster = async (email, was, last = "Zzsample") => (await coach.call("/api/roster", { method: "PUT", headers: JSONH, body: JSON.stringify({ players: [{ ...SAMPLE_ROSTER[0], last, email, was }, { ...SAMPLE_ROSTER[1], email: "", was: "" }] }) })).json();
+  await roster("sam@example.com", "");
+  assert.ok((await list()).invited.includes("sam@example.com"));
+  await savePeople(coach, [open[0], open[2]], (await list()).invited); // taken off the invite list, so off the roster too
+  const r = await roster("sam@example.com", "sam@example.com", "Renamed"); // the old page is saved
+  assert.deepEqual([r.roster[0].last, r.roster[0].email, r.invited], ["Renamed", undefined, []]);
+  assert.ok(!(await list()).invited.includes("sam@example.com"));
+  // An address typed in or taken out on purpose still counts.
+  assert.deepEqual((await roster("sam@example.com", "")).invited, ["sam@example.com"]);
+  assert.deepEqual((await roster("", "sam@example.com")).uninvited, ["sam@example.com"]);
 });

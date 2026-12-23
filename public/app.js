@@ -356,13 +356,13 @@ $('invite-form').onsubmit=async e=>{e.preventDefault();
   const bad=people.find(x=>!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.email));
   if(bad){say('invite-status',`"${bad.email}" doesn't look like an email address.`);return}
   try{say('invite-status','Saving…');
-    // "seen" tells the server which addresses this page knew about, so a guest someone added meanwhile isn't dropped.
-    const d=await api('/api/members',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({people,seen:MEMBERS.invited.map(x=>x.email)})});
+    // "seen" tells the server which addresses this page knew about, so a guest someone added meanwhile isn't dropped and someone removed meanwhile doesn't come back.
+    const d=await api('/api/members',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({people,seen:[...MEMBERS.coaches,...MEMBERS.invited.map(x=>x.email)]})});
     const had=PLAYERS.map(p=>p.email||'').join();
     await loadPlayers();drawInvites(d);
     // A player's email that came off the list is cleared on the roster too.
     if(PLAYERS.map(p=>p.email||'').join()!==had)drawRoster();
-    say('invite-status',`Saved. ${d.invited.length} on the list. New people can sign in now.`)}
+    say('invite-status',`Saved. ${d.invited.length} on the list. New people can sign in now.${(d.stale||[]).length?` Left off, because they were removed while this page was open: ${d.stale.join(', ')}. Add them again if you want them back.`:''}`)}
   catch(err){say('invite-status',err.message)}};
 
 // ---- Your guests (parents and players) ----
@@ -385,13 +385,13 @@ $('guest-list').addEventListener('click',async e=>{const b=e.target.closest('[da
 // One row per player: names, grade (the team is 6th to 8th grade) and, if she has one, her own email address.
 const GRADES=['6th grade','7th grade','8th grade'];
 const gradeDigit=v=>(/[678]/.exec(v||'')||[])[0];
-const rosterRow=(p={})=>`<div class="row" data-id="${esc(p.id||'')}"><input data-f="first" aria-label="First name" placeholder="First name" maxlength="40" value="${esc(p.first||'')}"><input data-f="last" aria-label="Last name" placeholder="Last name" maxlength="40" value="${esc(p.last||'')}"><select data-f="grade" aria-label="Grade"><option value="">Grade</option>${GRADES.map(g=>`<option${g[0]===gradeDigit(p.grade)?' selected':''}>${g}</option>`).join('')}</select><input data-f="email" type="email" aria-label="Player's email address (optional)" placeholder="Player's email (optional)" maxlength="254" autocomplete="off" spellcheck="false" value="${esc(p.email||'')}"><button type="button" data-drop>Remove</button></div>`;
+const rosterRow=(p={})=>`<div class="row" data-id="${esc(p.id||'')}" data-was="${esc(p.email||'')}"><input data-f="first" aria-label="First name" placeholder="First name" maxlength="40" value="${esc(p.first||'')}"><input data-f="last" aria-label="Last name" placeholder="Last name" maxlength="40" value="${esc(p.last||'')}"><select data-f="grade" aria-label="Grade"><option value="">Grade</option>${GRADES.map(g=>`<option${g[0]===gradeDigit(p.grade)?' selected':''}>${g}</option>`).join('')}</select><input data-f="email" type="email" aria-label="Player's email address (optional)" placeholder="Player's email (optional)" maxlength="254" autocomplete="off" spellcheck="false" value="${esc(p.email||'')}"><button type="button" data-drop>Remove</button></div>`;
 const drawRoster=()=>{$('roster-rows').innerHTML=PLAYERS.map(rosterRow).join('')};
 $('roster-add').onclick=()=>{$('roster-rows').insertAdjacentHTML('beforeend',rosterRow());$('roster-rows').lastElementChild.querySelector('input').focus()};
 $('roster-rows').addEventListener('click',e=>{const b=e.target.closest('[data-drop]');if(!b)return;b.closest('.row').remove();say('roster-status','Press Save roster to keep this change.')});
 $('roster-form').onsubmit=async e=>{e.preventDefault();
   const val=(r,f)=>r.querySelector(`[data-f=${f}]`).value.trim();
-  const players=[...$('roster-rows').children].map(r=>({id:r.dataset.id,first:val(r,'first'),last:val(r,'last'),grade:val(r,'grade'),email:val(r,'email').toLowerCase()})).filter(p=>p.first||p.last);
+  const players=[...$('roster-rows').children].map(r=>({id:r.dataset.id,first:val(r,'first'),last:val(r,'last'),grade:val(r,'grade'),email:val(r,'email').toLowerCase(),was:r.dataset.was})).filter(p=>p.first||p.last);
   const bad=players.find(p=>p.email&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email));
   if(bad){say('roster-status',`"${bad.email}" doesn't look like an email address.`);return}
   try{say('roster-status','Saving…');

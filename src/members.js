@@ -100,7 +100,9 @@ export async function updateMembers(env, by, body) {
 // Coach saves the whole list at once: [{ email, type }], type being "coach", "parent", "player"
 // or "guest". Whoever is left out is removed. The coach who saves always stays a coach.
 // "seen" is the list as the coach's page loaded it: a guest a parent added since then was never
-// on the coach's screen, so leaving it out is not a removal and it stays.
+// on the coach's screen, so leaving it out is not a removal and it stays. The other way round, someone
+// the page had loaded who has been taken off the list since then stays off: a page left open must not
+// bring them back. Those addresses are returned as "stale".
 export async function setPeople(env, by, people, seen) {
   if (!Array.isArray(people)) return { error: "Expected a list of people" };
   const rows = new Map();
@@ -111,25 +113,26 @@ export async function setPeople(env, by, people, seen) {
     rows.set(email, rows.get(email) === "coach" ? "coach" : type);
   }
   if (rows.size > MAX_APPROVED) return { error: `At most ${MAX_APPROVED} people` };
-  const now = new Date().toISOString();
-  const admins = [...new Set([by, ...[...rows].filter(([, type]) => type === "coach").map(([e]) => e)])].slice(0, MAX_ADMINS);
-  const saved = await changeMembers(env, ({ approved: old }) => {
-    const approved = {};
-    for (const [email, type] of rows) {
+  const now = new Date().toISOString(), shown = Array.isArray(seen) ? new Set(seen.map(cleanEmail)) : null;
+  const saved = await changeMembers(env, async ({ approved: old }) => {
+    const approved = {}, coaches = await adminList(env);
+    const stale = [...rows.keys()].filter((e) => shown && shown.has(e) && !old[e] && !coaches.includes(e));
+    const people = [...rows].filter(([e]) => !stale.includes(e));
+    const admins = [...new Set([by, ...people.filter(([, type]) => type === "coach").map(([e]) => e)])].slice(0, MAX_ADMINS);
+    for (const [email, type] of people) {
       const o = old[email], entry = { by: (o && o.by) || by, at: (o && o.at) || now };
       if (type !== "coach") entry.type = type;
       if (type === "guest" && o && typeOf(o) === "guest" && o.host) entry.host = o.host;
       approved[email] = entry;
     }
-    if (Array.isArray(seen)) {
-      const shown = new Set(seen.map(cleanEmail));
+    if (shown) {
       for (const [email, o] of Object.entries(old)) if (!rows.has(email) && !shown.has(email) && typeOf(o) === "guest" && o.host) approved[email] = o;
     }
     pruneGuests(approved, [...admins, ...envAdmins(env)]);
-    return { save: { approved }, result: { approved } };
+    return { save: { approved }, result: { approved, admins, stale } };
   });
-  await env.PHOTOS.put(ADMINS_KEY, JSON.stringify({ admins, updatedBy: by, updatedAt: now }), json);
-  return saved;
+  await env.PHOTOS.put(ADMINS_KEY, JSON.stringify({ admins: saved.admins, updatedBy: by, updatedAt: now }), json);
+  return { approved: saved.approved, stale: saved.stale };
 }
 
 // ---- Guests: a parent or a player (or a coach) lets someone look, for example a grandparent ----

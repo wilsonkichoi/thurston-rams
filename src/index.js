@@ -174,13 +174,13 @@ async function handle(request, env, url, user) {
         if (saved.error) return bad(saved.error);
         for (const p of await readRoster(env)) {
           const editors = people.filter((x) => Array.isArray(x.players) && x.players.includes(p.id)).map((x) => cleanEmail(x.email))
-            .filter((e) => typeOf(saved.approved[e]) !== "guest").slice(0, MAX_EDITORS);
+            .filter((e) => saved.approved[e] && typeOf(saved.approved[e]) !== "guest").slice(0, MAX_EDITORS);
           const info = await readInfo(env, p.id);
           if ([...(info.editors || [])].sort().join() === [...editors].sort().join()) continue;
           await env.PHOTOS.put(`players/${p.id}.json`, JSON.stringify({ ...info, editors, updatedBy: email, updatedAt: new Date().toISOString() }), { httpMetadata: { contentType: "application/json" } });
         }
         await forgetUninvited(env, email, saved);
-        return Response.json(await membersView(saved, env), noStore);
+        return Response.json({ ...(await membersView(saved, env)), stale: saved.stale }, noStore);
       }
       return new Response("Method not allowed", { status: 405 });
     }

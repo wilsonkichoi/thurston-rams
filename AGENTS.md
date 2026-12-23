@@ -72,9 +72,9 @@ Live at `https://thurston-rams.42init.workers.dev`.
 - `/api/players`, `/api/photos`, `/photos/*`: members.
 - `GET /api/board`: public; the game's leaderboard as numbers only (wins, losses, points, touchdowns), no names.
 - `/api/game`: members; the game's leaderboard. `GET` reads it. `POST` adds one finished game (`{ us, them, comp, att, yds, td, int, pulls, sacks, picks }`) to the sender's totals: for every member, guests too, checked for values a real game can produce, and at most one a minute per person.
-- `/api/members`: admin; read the invite list and coach list (`GET`), or save the whole list at once (`PUT` with `people: [{ email, type, players }]` and `seen: [emails]`). `type` is `coach`, `parent`, `player` or `guest`; `players` are the player pages that person may edit (ignored for a guest); `seen` is the list as the coach's page loaded it, so a guest a parent added in the meantime is not dropped by the save. An older `POST` with `{ invite, remove, coach, uncoach }` lists is still in the code; the page no longer uses it.
+- `/api/members`: admin; read the invite list and coach list (`GET`), or save the whole list at once (`PUT` with `people: [{ email, type, players }]` and `seen: [emails]`). `type` is `coach`, `parent`, `player` or `guest`; `players` are the player pages that person may edit (ignored for a guest); `seen` is everyone the coach's page had loaded, coaches included, so that a guest a parent added in the meantime is not dropped by the save, and someone removed in the meantime does not come back (those are answered as `stale`). An older `POST` with `{ invite, remove, coach, uncoach }` lists is still in the code; the page no longer uses it.
 - `/api/guests`: parents, players and coaches; that person's own guests. `GET` lists them, `POST { email }` adds one, `DELETE { email }` removes one. At most 8 per person. Changes take effect at once.
-- `PUT /api/roster`: admin; replace the roster. Removing a player deletes that player's bio and photo. A player's email, if given, is put on the invite list and made an editor of that player's own page.
+- `PUT /api/roster`: admin; replace the roster. Removing a player deletes that player's bio and photo. Each row's `was` is the email address the page had loaded; an address the coach didn't touch stays as it is stored now, so a page left open can't bring one back. A player's email, if given, is put on the invite list and made an editor of that player's own page.
 
 ## Where the data lives
 
@@ -92,6 +92,7 @@ Everything that changes at runtime is in the R2 bucket `rams-photos`, not in git
 | `album/<time>-<id>.<ext>` | Shared photo album |
 | `game/scores.json` | The game's leaderboard: running totals per sign-in address (games, wins, losses, ties, points for and against, passing and defense numbers). No names. A person's row is deleted when the address comes off the invite list |
 | `access/flows/<random>` | Sign-ins under way, for 15 minutes: the address and Cognito's session. The cookie holds only the random part |
+| `access/asks/<hash>` | When codes were asked for, per address typed (hashed), for a day. At most 5 an hour and 10 a day, counted for every address so that a refusal says nothing about the list |
 | `access/names.json` | The first and last name a person typed for themselves, per sign-in address, for the leaderboard. Optional. Dropped when the address comes off the invite list |
 
 Coaches are the addresses in `access/admins.json`. They are always treated as invited, and a coach cannot remove themselves, so the list never empties through the site. `ADMIN_EMAILS` is an optional Worker secret (comma separated addresses, set in the Cloudflare dashboard, never in `wrangler.jsonc`) whose addresses also count as coaches. It is the way back in if the stored list is ever lost. Cognito holds only the accounts (email addresses), nothing else.

@@ -23,6 +23,8 @@
 // COGNITO_SERVER_CLIENT_SECRET, an app client only this Worker can use. When both are set they are
 // used instead. DEPLOY.md, "Lock sign-up to the site", says how.
 
+import { changeFile } from "./store.js";
+
 const ID_COOKIE = "__Host-rams_id";
 const RT_COOKIE = "__Host-rams_rt";
 const FLOW_COOKIE = "__Host-rams_flow";
@@ -32,6 +34,10 @@ const HOLD_PREFIX = "access/holds/";
 // Sign-ins under way: access/flows/<random number from the cookie>.
 const FLOW_PREFIX = "access/flows/";
 const FLOW_SECONDS = 15 * 60;
+// How often a code was asked for, per address: access/asks/<hash of the address>, for a day.
+const ASK_PREFIX = "access/asks/";
+const HOUR = 60 * 60 * 1000;
+const ASKS_AN_HOUR = 5, ASKS_A_DAY = 10;
 const CLOSED = Infinity;
 
 const enc = new TextEncoder();
@@ -223,11 +229,24 @@ async function readFlow(env, id) {
   const f = obj ? await obj.json().catch(() => null) : null;
   return f && Date.now() - f.at < FLOW_SECONDS * 1000 ? f : null;
 }
-// Sign-ins that were started and never finished.
-async function sweepFlows(env) {
-  const { objects } = await env.PHOTOS.list({ prefix: FLOW_PREFIX });
-  const old = objects.filter((o) => Date.now() - o.uploaded.getTime() > FLOW_SECONDS * 1000).map((o) => o.key);
-  if (old.length) await env.PHOTOS.delete(old);
+// Sign-ins that were started and never finished, and counts older than a day.
+async function sweep(env) {
+  for (const [prefix, ms] of [[FLOW_PREFIX, FLOW_SECONDS * 1000], [ASK_PREFIX, 24 * HOUR]]) {
+    const { objects } = await env.PHOTOS.list({ prefix });
+    const old = objects.filter((o) => Date.now() - o.uploaded.getTime() > ms).map((o) => o.key);
+    if (old.length) await env.PHOTOS.delete(old);
+  }
+}
+// May another code be asked for this address? Counted for every address typed, invited or not, so
+// being refused says nothing about the list. Only a hash is stored, not the address.
+async function mayAsk(env, email) {
+  const hash = toB64url(await crypto.subtle.digest("SHA-256", enc.encode(email)));
+  const read = async (obj) => { const t = obj ? await obj.json().catch(() => []) : []; return Array.isArray(t) ? t : []; };
+  return changeFile(env, ASK_PREFIX + hash, read, (all) => {
+    const now = Date.now(), times = all.filter((t) => now - t < 24 * HOUR);
+    if (times.length >= ASKS_A_DAY || times.filter((t) => now - t < HOUR).length >= ASKS_AN_HOUR) return { result: false };
+    return { save: [...times, now], result: true };
+  });
 }
 const throwaway = () => rand(32) + "aA1!";
 // Cognito stamps sessions to the second. Waiting this long puts a new session in a later second.
@@ -261,7 +280,8 @@ export async function handleAuth(request, env, isInvited, ctx) {
       const { success } = await env.AUTH_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") || "anon" });
       if (!success) return reply({ error: "Too many tries. Wait a minute, then try again." }, 429);
     }
-    // The answer goes out before anything is looked up, so it can't differ between an invited address
+    if (!(await mayAsk(env, email))) return reply({ error: "Too many codes were asked for with this address. Wait an hour or two, then try again, or tell Coach." }, 429);
+    // The answer goes out before the list is looked at, so it can't differ between an invited address
     // and any other: not in words, not in the cookie, not in time, and not when Cognito refuses.
     const id = rand(32);
     const work = sendCode(cfg, env, isInvited, email, id).catch((e) => console.error("sign-in start failed", e));
@@ -359,8 +379,8 @@ export async function handleAuth(request, env, isInvited, ctx) {
 // remember the sign-in under this id. Whatever goes wrong is only logged; the person is never told,
 // because that would tell a stranger that the address is on the list.
 async function sendCode(cfg, env, isInvited, email, id) {
+  await sweep(env);
   if (!(await isInvited(email))) return;
-  await sweepFlows(env);
   const failed = (r) => console.error("sign-in start failed", r.error, r.message);
 
   // New here? Create the Cognito user; Cognito emails a confirmation code.
