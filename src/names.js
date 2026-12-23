@@ -9,15 +9,15 @@
 //   2. for a player with her own address on the roster, her name on the roster,
 //   3. the part of their email address before the @.
 
+import { changeFile } from "./store.js";
+
 const KEY = "access/names.json";
 const MAX = 40;
-const json = { httpMetadata: { contentType: "application/json" } };
 // Typed text: no control or invisible direction characters, single spaces, at most 40 characters.
 const text = (v) => (typeof v === "string" ? v : "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX).trim();
 const join = (v) => (v ? [v.first, v.last].filter(Boolean).join(" ") : "");
 
-export async function readNames(env) {
-  const obj = env.PHOTOS && (await env.PHOTOS.get(KEY));
+async function parse(obj) {
   if (!obj) return {};
   try {
     const n = (await obj.json()).names;
@@ -26,6 +26,8 @@ export async function readNames(env) {
     return {};
   }
 }
+
+export const readNames = async (env) => parse(env.PHOTOS && (await env.PHOTOS.get(KEY)));
 
 // names: what readNames gave. roster: the roster, with each player's own address if she has one.
 export function displayName(email, names, roster) {
@@ -38,19 +40,19 @@ export async function saveName(env, email, body, allowed) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "Expected a first and a last name" };
   for (const k of ["first", "last"]) if (body[k] != null && typeof body[k] !== "string") return { error: "A name has to be text" };
   const first = text(body.first), last = text(body.last);
-  const names = await readNames(env);
-  if (first || last) names[email] = { first, last };
-  else delete names[email];
-  for (const e of Object.keys(names)) if (!allowed.has(e)) delete names[e];
-  await env.PHOTOS.put(KEY, JSON.stringify({ names }), json);
-  return { first, last, names };
+  return changeFile(env, KEY, parse, (names) => {
+    if (first || last) names[email] = { first, last };
+    else delete names[email];
+    for (const e of Object.keys(names)) if (!allowed.has(e)) delete names[e];
+    return { save: { names }, result: { first, last, names } };
+  });
 }
 
 // After an invite list change: forget the names of people who are no longer on the list.
 export async function dropNames(env, allowed) {
-  const names = await readNames(env);
-  const gone = Object.keys(names).filter((e) => !allowed.has(e));
-  if (!gone.length) return;
-  for (const e of gone) delete names[e];
-  await env.PHOTOS.put(KEY, JSON.stringify({ names }), json);
+  await changeFile(env, KEY, parse, (names) => {
+    const gone = Object.keys(names).filter((e) => !allowed.has(e));
+    for (const e of gone) delete names[e];
+    return { save: gone.length ? { names } : undefined };
+  });
 }

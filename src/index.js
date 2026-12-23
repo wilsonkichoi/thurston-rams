@@ -26,11 +26,11 @@ import { getSession, handleAuth, cognitoConfig } from "./auth.js";
 import { roleOf, readMembers, updateMembers, setPeople, membersView, cleanEmail, adminList, syncPlayerEmails, typeOf, listGuests, addGuest, removeGuest, MAX_GUESTS } from "./members.js";
 import { handleChat, handleKb } from "./chat.js";
 import { readRoster, saveRoster, dropRosterEmails } from "./team.js";
-import { handleGame, publicBoard } from "./game.js";
+import { handleGame, publicBoard, dropScores } from "./game.js";
 import { readNames, displayName, saveName, dropNames } from "./names.js";
+import { cleanJpeg } from "./images.js";
 
 const MAX_IMAGE = 10 * 1024 * 1024;
-const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_EDITORS = 20;
 const ID_RE = /^[a-z0-9-]{1,60}$/;
 
@@ -48,11 +48,11 @@ const SECURITY_HEADERS = {
 };
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     let res, cookies = [];
     try {
       const url = new URL(request.url);
-      if (url.pathname.startsWith("/auth/")) res = await handleAuth(request, env, async (email) => (await roleOf(env, email)).member);
+      if (url.pathname.startsWith("/auth/")) res = await handleAuth(request, env, async (email) => (await roleOf(env, email)).member, ctx);
       else {
         const session = await getSession(request, env);
         cookies = session.cookies;
@@ -150,6 +150,7 @@ async function handle(request, env, url, user) {
       const body = await request.json().catch(() => null);
       const done = await (method === "POST" ? addGuest : removeGuest)(env, email, body && body.email);
       if (done.error) return bad(done.error);
+      if (method === "DELETE") await forgetUninvited(env, email, await readMembers(env));
       return Response.json({ guests: done.guests, max: MAX_GUESTS }, noStore);
     }
 
@@ -301,7 +302,10 @@ async function handle(request, env, url, user) {
           await forgetUninvited(env, email, await readMembers(env));
           return bad(`The roster is saved, but not every player email could be kept. ${synced.error}`);
         }
-        if (synced.removed.length) await unlinkEditors(env, email, synced.removed);
+        if (synced.removed.length) {
+          await unlinkEditors(env, email, synced.removed);
+          await forgetUninvited(env, email, await readMembers(env));
+        }
         return Response.json({ roster: saved.players, invited: synced.invited, uninvited: synced.removed }, noStore);
       }
 
@@ -378,11 +382,12 @@ async function unlinkEditors(env, by, emails) {
 
 // After an invite list change: a player's email that is no longer invited comes off the roster too,
 // so a later roster save can't quietly let that address back in.
-// The same goes for the leaderboard name that person typed.
+// The same goes for the leaderboard name that person typed and their game results.
 async function forgetUninvited(env, by, m) {
   const allowed = new Set([...Object.keys(m.approved), ...(await adminList(env))]);
   await dropRosterEmails(env, by, allowed);
   await dropNames(env, allowed);
+  await dropScores(env, allowed);
 }
 
 async function deletePlayerPhotos(env, id) {
@@ -390,23 +395,15 @@ async function deletePlayerPhotos(env, id) {
 }
 
 async function readImage(request) {
-  const type = (request.headers.get("content-type") || "").split(";")[0].trim();
-  if (!IMAGE_TYPES.includes(type)) return { error: "Please upload a JPEG, PNG or WebP image" };
+  // The page turns every photo into a JPEG before it sends it.
+  if ((request.headers.get("content-type") || "").split(";")[0].trim() !== "image/jpeg") return { error: "Please upload a JPEG image" };
   const len = Number(request.headers.get("content-length") || 0);
   if (len > MAX_IMAGE) return { error: "That image is too large (10 MB max)" };
-  const body = await request.arrayBuffer();
-  if (!body.byteLength || body.byteLength > MAX_IMAGE) return { error: "That image is empty or too large" };
-  if (!looksLike(new Uint8Array(body, 0, Math.min(12, body.byteLength)), type)) return { error: "That file isn't a real image" };
-  return { body, type, ext: type === "image/jpeg" ? "jpg" : type.split("/")[1] };
-}
-
-// Check the file's first bytes, so only real images are stored.
-function looksLike(b, type) {
-  const at = (sig, off = 0) => sig.every((x, i) => b[off + i] === x);
-  if (type === "image/jpeg") return at([0xff, 0xd8, 0xff]);
-  if (type === "image/png") return at([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  if (type === "image/webp") return at([0x52, 0x49, 0x46, 0x46]) && at([0x57, 0x45, 0x42, 0x50], 8);
-  return false;
+  const sent = await request.arrayBuffer();
+  if (!sent.byteLength || sent.byteLength > MAX_IMAGE) return { error: "That image is empty or too large" };
+  const body = cleanJpeg(new Uint8Array(sent));
+  if (!body) return { error: "That file isn't a real image" };
+  return { body, type: "image/jpeg", ext: "jpg" };
 }
 
 const notFound = () => new Response("Not found", { status: 404 });

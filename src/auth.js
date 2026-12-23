@@ -8,14 +8,20 @@
 //   first time for an address: Cognito "sign up" (with a random throwaway password nobody ever
 //     sees, because Cognito insists on one) and its 6-digit confirmation code;
 //   after that: Cognito's 6-digit account-recovery code, which swaps in a new throwaway
-//     password and signs in with it. (Cognito's EMAIL_OTP sign-in code is fixed at 8 digits;
-//     it is kept only as a fallback.)
+//     password and signs in with it. (Cognito's EMAIL_OTP sign-in code is fixed at 8 digits; it is
+//     used only to finish a sign-in whose 6-digit code was already right.)
+// Nobody can use /auth/start or /auth/verify to find out who is on the invite list: until the right
+// code is typed, the answers, the cookie and the timing are the same for every address.
 //
 // Tokens are kept in HttpOnly cookies the page's JavaScript can't read:
 //   __Host-rams_id   the ID token (signed by Cognito; checked on every request)
 //   __Host-rams_rt   the refresh token (used to get a fresh ID token when it expires)
-// No secret is stored anywhere: the app client is "public" and tokens are verified against
-// Cognito's published keys. Settings (wrangler.jsonc vars): COGNITO_POOL_ID, COGNITO_CLIENT_ID.
+//   __Host-rams_flow a random number while a sign-in is under way; what it stands for is in R2
+// Tokens are verified against Cognito's published keys.
+// Settings (wrangler.jsonc vars): COGNITO_POOL_ID, COGNITO_CLIENT_ID (an open app client: anyone who
+// knows its id can call Cognito with it). Better: the Worker secrets COGNITO_SERVER_CLIENT_ID and
+// COGNITO_SERVER_CLIENT_SECRET, an app client only this Worker can use. When both are set they are
+// used instead. DEPLOY.md, "Lock sign-up to the site", says how.
 
 const ID_COOKIE = "__Host-rams_id";
 const RT_COOKIE = "__Host-rams_rt";
@@ -23,6 +29,9 @@ const FLOW_COOKIE = "__Host-rams_flow";
 const SESSION_DAYS = 180;
 // Accounts kept shut until the site has replaced their password (see "Holds" below).
 const HOLD_PREFIX = "access/holds/";
+// Sign-ins under way: access/flows/<random number from the cookie>.
+const FLOW_PREFIX = "access/flows/";
+const FLOW_SECONDS = 15 * 60;
 const CLOSED = Infinity;
 
 const enc = new TextEncoder();
@@ -33,19 +42,38 @@ const rand = (n = 32) => toB64url(crypto.getRandomValues(new Uint8Array(n)));
 
 export function cognitoConfig(env) {
   const pool = (env.COGNITO_POOL_ID || "").trim();
-  const client = (env.COGNITO_CLIENT_ID || "").trim();
+  const own = (env.COGNITO_SERVER_CLIENT_ID || "").trim(), secret = (env.COGNITO_SERVER_CLIENT_SECRET || "").trim();
+  const locked = !!(own && secret);
+  const client = locked ? own : (env.COGNITO_CLIENT_ID || "").trim();
   const m = /^([a-z]{2}(?:-[a-z]+)+-\d+)_[0-9A-Za-z]+$/.exec(pool);
   if (!m || !/^[0-9A-Za-z]+$/.test(client)) return null;
   const api = `https://cognito-idp.${m[1]}.amazonaws.com`;
-  return { pool, client, api, issuer: `${api}/${pool}` };
+  return { pool, client, secret: locked ? secret : "", api, issuer: `${api}/${pool}` };
 }
+
+// With an app client that has a secret, Cognito wants proof on every call that the caller knows it.
+async function withProof(cfg, action, body) {
+  if (!cfg.secret) return body;
+  if (action === "RevokeToken" || action === "GetTokensFromRefreshToken") return { ...body, ClientSecret: cfg.secret };
+  if (action === "GlobalSignOut") return body; // goes by the access token alone
+  const at = body.AuthParameters ? "AuthParameters" : body.ChallengeResponses ? "ChallengeResponses" : "";
+  const username = at ? body[at].USERNAME : body.Username;
+  const key = await crypto.subtle.importKey("raw", enc.encode(cfg.secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const hash = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(username + cfg.client)))));
+  return at ? { ...body, [at]: { ...body[at], SECRET_HASH: hash } } : { ...body, SecretHash: hash };
+}
+
+// A new ID token for a refresh token.
+const refresh = (cfg, token) => cfg.secret
+  ? cognito(cfg, "GetTokensFromRefreshToken", { RefreshToken: token })
+  : cognito(cfg, "InitiateAuth", { AuthFlow: "REFRESH_TOKEN_AUTH", AuthParameters: { REFRESH_TOKEN: token } });
 
 // One call to Cognito's public API. Returns { ok, data } or { ok: false, error: "SomeException" }.
 async function cognito(cfg, action, body) {
   const res = await fetch(`${cfg.api}/`, {
     method: "POST",
     headers: { "content-type": "application/x-amz-json-1.1", "x-amz-target": `AWSCognitoIdentityProviderService.${action}` },
-    body: JSON.stringify({ ClientId: cfg.client, ...body }),
+    body: JSON.stringify({ ClientId: cfg.client, ...(await withProof(cfg, action, body)) }),
   });
   const data = await res.json().catch(() => ({}));
   if (res.ok) return { ok: true, data };
@@ -157,7 +185,7 @@ export async function getSession(request, env) {
   }
   // ID token missing or expired: get a new one with the refresh token.
   if (c[RT_COOKIE]) {
-    const r = await cognito(cfg, "InitiateAuth", { AuthFlow: "REFRESH_TOKEN_AUTH", AuthParameters: { REFRESH_TOKEN: c[RT_COOKIE] } });
+    const r = await refresh(cfg, c[RT_COOKIE]);
     const idToken = r.ok && r.data.AuthenticationResult?.IdToken;
     const v = idToken ? await verifyIdToken(idToken, cfg) : null;
     if (v && (await sessionAllowed(env, v))) {
@@ -179,24 +207,35 @@ const reply = (body, status = 200, cookies = []) => {
   for (const c of cookies) headers.append("set-cookie", c);
   return new Response(JSON.stringify(body), { status, headers });
 };
-const SENT = "If that address is on the team's list, a code is on its way. It can take a minute.";
+const SENT = "If that address is on the team's list, a code is on its way. It can take a minute. If nothing comes, wait an hour and try again, or tell Coach.";
+const WRONG = "That code didn't work. Check the newest email and try again. If it keeps failing, wait an hour and start again.";
+// Every wrong code takes at least this long to answer, so the time says nothing about the address.
+const WRONG_MS = 1500;
 const CODE_RE = /^\d{4,8}$/;
-// The flow cookie remembers, between the two steps, who is signing in and Cognito's session.
-const packFlow = (f) => toB64url(enc.encode(JSON.stringify(f)));
-const readFlow = (request) => {
-  try {
-    const f = jsonPart(readCookies(request)[FLOW_COOKIE] || "");
-    return f && typeof f.email === "string" ? f : null;
-  } catch {
-    return null;
-  }
-};
+// Between the two steps the site remembers who is signing in and Cognito's session. That is kept in R2,
+// for invited addresses only. The cookie holds nothing but a random number, given to everyone alike.
+const FLOW_RE = /^[\w-]{43}$/;
+const flowCookie = (id) => setCookie(FLOW_COOKIE, id, FLOW_SECONDS);
+const saveFlow = (env, id, f) => env.PHOTOS.put(FLOW_PREFIX + id, JSON.stringify({ ...f, at: Date.now() }), { httpMetadata: { contentType: "application/json" } });
+const dropFlow = (env, id) => env.PHOTOS.delete(FLOW_PREFIX + id);
+async function readFlow(env, id) {
+  const obj = await env.PHOTOS.get(FLOW_PREFIX + id);
+  const f = obj ? await obj.json().catch(() => null) : null;
+  return f && Date.now() - f.at < FLOW_SECONDS * 1000 ? f : null;
+}
+// Sign-ins that were started and never finished.
+async function sweepFlows(env) {
+  const { objects } = await env.PHOTOS.list({ prefix: FLOW_PREFIX });
+  const old = objects.filter((o) => Date.now() - o.uploaded.getTime() > FLOW_SECONDS * 1000).map((o) => o.key);
+  if (old.length) await env.PHOTOS.delete(old);
+}
 const throwaway = () => rand(32) + "aA1!";
 // Cognito stamps sessions to the second. Waiting this long puts a new session in a later second.
 const HOLD_GAP_MS = 1100;
 
 // isInvited(email) -> bool: only invited addresses (and coaches) can ask for a code.
-export async function handleAuth(request, env, isInvited) {
+// ctx: the Worker's context; the code is sent after the answer has gone out (see /auth/start).
+export async function handleAuth(request, env, isInvited, ctx) {
   const url = new URL(request.url);
   const cfg = cognitoConfig(env);
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
@@ -211,7 +250,7 @@ export async function handleAuth(request, env, isInvited) {
     return reply({ ok: true }, 200, [clearCookie(ID_COOKIE), clearCookie(RT_COOKIE), clearCookie(FLOW_COOKIE)]);
   }
 
-  if (!cfg) return reply({ error: "Sign-in isn't set up yet. Please check back soon." }, 503);
+  if (!cfg || !env.PHOTOS) return reply({ error: "Sign-in isn't set up yet. Please check back soon." }, 503);
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object") return reply({ error: "Something went wrong. Please try again." }, 400);
 
@@ -222,56 +261,38 @@ export async function handleAuth(request, env, isInvited) {
       const { success } = await env.AUTH_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") || "anon" });
       if (!success) return reply({ error: "Too many tries. Wait a minute, then try again." }, 429);
     }
-    // Same answer whether or not the address is invited, so the list can't be probed.
-    if (!(await isInvited(email))) return reply({ ok: true, message: SENT }, 200, [setCookie(FLOW_COOKIE, packFlow({ email, mode: "none" }), 900)]);
-
-    // New here? Create the Cognito user; Cognito emails a confirmation code.
-    const up = await cognito(cfg, "SignUp", { Username: email, Password: throwaway(), UserAttributes: [{ Name: "email", Value: email }] });
-    let flow;
-    if (up.ok) flow = { email, mode: "signup", session: up.data.Session || "" };
-    else if (up.error === "UsernameExistsException") {
-      // Been here before. A 6-digit code, like the first time. Cognito's own sign-in code
-      // (EMAIL_OTP) is always 8 digits, so we use its account-recovery code instead: typing it
-      // proves the person owns the address, the throwaway password is replaced with a new one,
-      // and that signs in.
-      const fp = await cognito(cfg, "ForgotPassword", { Username: email });
-      if (fp.ok) flow = { email, mode: "reset" };
-      else if (fp.error === "InvalidParameterException" || fp.error === "UserNotConfirmedException") {
-        // Cognito refuses a recovery code when the account's address was never confirmed: a
-        // sign-up for it was started earlier and never finished. That may have been this person
-        // (they asked for a code and didn't type it), or a stranger calling Cognito directly, in
-        // which case the stranger chose the account's password. Send a fresh confirmation code,
-        // and keep the address shut until that password has been replaced (see "Holds").
-        if (!env.PHOTOS) return startFailed({ error: "NoStorageForHold", message: "" });
-        await putHold(env, email, CLOSED);
-        const again = await cognito(cfg, "ResendConfirmationCode", { Username: email });
-        if (!again.ok) return startFailed(again);
-        flow = { email, mode: "signup", session: "" };
-      } else {
-        // Recovery codes unavailable (for example too many in an hour): fall back to the 8-digit code.
-        console.error("recovery code failed", fp.error, fp.message);
-        // Not for an address on hold: only a recovery code replaces the password.
-        if ((await getHold(env, email)) === CLOSED) return startFailed(fp);
-        const r = await cognito(cfg, "InitiateAuth", { AuthFlow: "USER_AUTH", AuthParameters: { USERNAME: email, PREFERRED_CHALLENGE: "EMAIL_OTP" } });
-        if (r.ok && r.data.ChallengeName === "EMAIL_OTP" && r.data.Session) flow = { email, mode: "otp", session: r.data.Session };
-        else return startFailed(r);
-      }
-    } else return startFailed(up);
-    return reply({ ok: true, message: SENT }, 200, [setCookie(FLOW_COOKIE, packFlow(flow), 900)]);
+    // The answer goes out before anything is looked up, so it can't differ between an invited address
+    // and any other: not in words, not in the cookie, not in time, and not when Cognito refuses.
+    const id = rand(32);
+    const work = sendCode(cfg, env, isInvited, email, id).catch((e) => console.error("sign-in start failed", e));
+    if (ctx) ctx.waitUntil(work);
+    else await work;
+    return reply({ ok: true, message: SENT }, 200, [flowCookie(id)]);
   }
 
   if (url.pathname === "/auth/verify") {
-    const flow = readFlow(request);
+    const began = Date.now();
+    const id = readCookies(request)[FLOW_COOKIE] || "";
     const code = String(body.code || "").replace(/\s+/g, "");
-    if (!flow) return reply({ error: "That code has expired. Please start again.", restart: true }, 400);
+    if (!FLOW_RE.test(id)) return reply({ error: "That code has expired. Please start again.", restart: true }, 400);
     if (!CODE_RE.test(code)) return reply({ error: "Type the numbers from the email." }, 400);
-    const wrong = () => reply({ error: "That code didn't work. Check the newest email and try again." }, 400);
-    if (flow.mode === "none") return wrong();
+    // The one answer until the right code is typed, whatever the reason and whoever the address belongs to.
+    const wrong = async (r) => {
+      if (r && !["CodeMismatchException", "ExpiredCodeException"].includes(r.error)) console.error("sign-in verify failed", r.error, r.message);
+      await pause(Math.max(0, began + WRONG_MS - Date.now()));
+      return reply({ error: WRONG }, 400);
+    };
+    const flow = await readFlow(env, id);
+    if (!flow) return wrong();
+    const next = async (f, message) => {
+      await saveFlow(env, id, f);
+      return reply({ ok: true, again: true, message }, 200, [flowCookie(id)]);
+    };
 
     let auth = null, resetPassword = "";
     if (flow.mode === "signup") {
       const c = await cognito(cfg, "ConfirmSignUp", { Username: flow.email, ConfirmationCode: code, ...(flow.session ? { Session: flow.session } : {}) });
-      if (!c.ok) return ["CodeMismatchException", "ExpiredCodeException"].includes(c.error) ? wrong() : verifyFailed(c);
+      if (!c.ok) return wrong(c);
       // The address is proven. Sign in straight away with the session Cognito hands back.
       if (c.data.Session) {
         const r = await cognito(cfg, "InitiateAuth", { AuthFlow: "USER_AUTH", AuthParameters: { USERNAME: flow.email }, Session: c.data.Session });
@@ -279,11 +300,11 @@ export async function handleAuth(request, env, isInvited) {
       }
       // Otherwise one more email, one more step: a recovery code, which also replaces whatever
       // password the account was created with.
-      if (!auth) return oneMoreCode(cfg, env, flow.email, "Email confirmed. We sent one more code to finish signing in.");
+      if (!auth) return oneMoreCode(cfg, env, next, flow.email, "Email confirmed. We sent one more code to finish signing in.");
     } else if (flow.mode === "reset") {
       const password = throwaway();
       const c = await cognito(cfg, "ConfirmForgotPassword", { Username: flow.email, ConfirmationCode: code, Password: password });
-      if (!c.ok) return ["CodeMismatchException", "ExpiredCodeException"].includes(c.error) ? wrong() : verifyFailed(c);
+      if (!c.ok) return wrong(c);
       const r = await cognito(cfg, "InitiateAuth", { AuthFlow: "USER_AUTH", AuthParameters: { USERNAME: flow.email, PREFERRED_CHALLENGE: "PASSWORD", PASSWORD: password } });
       if (r.ok && r.data.AuthenticationResult) { auth = r.data.AuthenticationResult; resetPassword = password; }
       else {
@@ -291,14 +312,18 @@ export async function handleAuth(request, env, isInvited) {
         console.error("sign-in after recovery code failed", r.error, r.message);
         const o = await cognito(cfg, "InitiateAuth", { AuthFlow: "USER_AUTH", AuthParameters: { USERNAME: flow.email, PREFERRED_CHALLENGE: "EMAIL_OTP" } });
         if (!(o.ok && o.data.ChallengeName === "EMAIL_OTP" && o.data.Session)) return verifyFailed(o);
-        return reply({ ok: true, again: true, message: "Almost there. We sent one more code to finish signing in." }, 200, [setCookie(FLOW_COOKIE, packFlow({ email: flow.email, mode: "otp", session: o.data.Session }), 900)]);
+        return next({ email: flow.email, mode: "otp", session: o.data.Session }, "Almost there. We sent one more code to finish signing in.");
       }
     } else {
+      // Only reached after a right 6-digit code, so from here on the answers may say what went wrong.
       const r = await cognito(cfg, "RespondToAuthChallenge", { ChallengeName: "EMAIL_OTP", Session: flow.session, ChallengeResponses: { USERNAME: flow.email, EMAIL_OTP_CODE: code } });
       if (!r.ok) return ["CodeMismatchException", "ExpiredCodeException"].includes(r.error) ? wrong() : r.error === "NotAuthorizedException" ? reply({ error: "That code has expired. Please start again.", restart: true }, 400) : verifyFailed(r);
       if (!r.data.AuthenticationResult) {
         // Wrong code: Cognito asks again with a new session.
-        if (r.data.Session) return reply({ error: "That code didn't work. Check the newest email and try again." }, 400, [setCookie(FLOW_COOKIE, packFlow({ ...flow, session: r.data.Session }), 900)]);
+        if (r.data.Session) {
+          await saveFlow(env, id, { ...flow, session: r.data.Session });
+          return wrong();
+        }
         return verifyFailed(r);
       }
       auth = r.data.AuthenticationResult;
@@ -309,7 +334,7 @@ export async function handleAuth(request, env, isInvited) {
 
     if ((await getHold(env, flow.email)) === CLOSED) {
       // On hold (see "Holds"). Only a recovery code, which replaces the password, opens it.
-      if (flow.mode !== "reset" || !resetPassword) return oneMoreCode(cfg, env, flow.email, "Almost there. We sent one more code to finish signing in.");
+      if (flow.mode !== "reset" || !resetPassword) return oneMoreCode(cfg, env, next, flow.email, "Almost there. We sent one more code to finish signing in.");
       // The old password is gone. End every session that began with it, then sign in afresh a
       // moment later, so that the new session's start time is later than any of theirs.
       if (auth.AccessToken) await cognito(cfg, "GlobalSignOut", { AccessToken: auth.AccessToken }).catch(() => {});
@@ -321,6 +346,7 @@ export async function handleAuth(request, env, isInvited) {
       auth = again;
       await putHold(env, flow.email, user.authTime);
     }
+    await dropFlow(env, id);
     const cookies = [clearCookie(FLOW_COOKIE), setCookie(ID_COOKIE, auth.IdToken, SESSION_DAYS * 86400)];
     if (auth.RefreshToken) cookies.push(setCookie(RT_COOKIE, auth.RefreshToken, SESSION_DAYS * 86400));
     return reply({ ok: true, signedIn: true }, 200, cookies);
@@ -329,24 +355,53 @@ export async function handleAuth(request, env, isInvited) {
   return new Response("Not found", { status: 404 });
 }
 
+// The work behind /auth/start: if the address is invited, have Cognito email a 6-digit code and
+// remember the sign-in under this id. Whatever goes wrong is only logged; the person is never told,
+// because that would tell a stranger that the address is on the list.
+async function sendCode(cfg, env, isInvited, email, id) {
+  if (!(await isInvited(email))) return;
+  await sweepFlows(env);
+  const failed = (r) => console.error("sign-in start failed", r.error, r.message);
+
+  // New here? Create the Cognito user; Cognito emails a confirmation code.
+  const up = await cognito(cfg, "SignUp", { Username: email, Password: throwaway(), UserAttributes: [{ Name: "email", Value: email }] });
+  if (up.ok) return saveFlow(env, id, { email, mode: "signup", session: up.data.Session || "" });
+  if (up.error !== "UsernameExistsException") return failed(up);
+
+  // Been here before. A 6-digit code, like the first time. Cognito's own sign-in code
+  // (EMAIL_OTP) is always 8 digits, so we use its account-recovery code instead: typing it
+  // proves the person owns the address, the throwaway password is replaced with a new one,
+  // and that signs in.
+  const fp = await cognito(cfg, "ForgotPassword", { Username: email });
+  if (fp.ok) return saveFlow(env, id, { email, mode: "reset" });
+  // Any other refusal, for example too many codes in an hour: stop here. The 8-digit code would still
+  // work, but it leaves the account's password as it is, and at this point nobody knows whether that
+  // password is ours or a stranger's (see "Holds").
+  if (fp.error !== "InvalidParameterException" && fp.error !== "UserNotConfirmedException") return failed(fp);
+
+  // Cognito refuses a recovery code when the account's address was never confirmed: a
+  // sign-up for it was started earlier and never finished. That may have been this person
+  // (they asked for a code and didn't type it), or a stranger calling Cognito directly, in
+  // which case the stranger chose the account's password. Send a fresh confirmation code,
+  // and keep the address shut until that password has been replaced (see "Holds").
+  await putHold(env, email, CLOSED);
+  const again = await cognito(cfg, "ResendConfirmationCode", { Username: email });
+  if (!again.ok) return failed(again);
+  await saveFlow(env, id, { email, mode: "signup", session: "" });
+}
+
 // Email a recovery code and move the sign-in on to that step. If recovery codes can't be sent
 // right now, fall back to Cognito's own sign-in code, unless the address is on hold.
-async function oneMoreCode(cfg, env, email, message) {
+async function oneMoreCode(cfg, env, next, email, message) {
   const fp = await cognito(cfg, "ForgotPassword", { Username: email });
-  if (fp.ok) return reply({ ok: true, again: true, message }, 200, [setCookie(FLOW_COOKIE, packFlow({ email, mode: "reset" }), 900)]);
+  if (fp.ok) return next({ email, mode: "reset" }, message);
   console.error("recovery code failed", fp.error, fp.message);
   if ((await getHold(env, email)) === CLOSED) return verifyFailed(fp);
   const r = await cognito(cfg, "InitiateAuth", { AuthFlow: "USER_AUTH", AuthParameters: { USERNAME: email, PREFERRED_CHALLENGE: "EMAIL_OTP" } });
   if (!(r.ok && r.data.ChallengeName === "EMAIL_OTP" && r.data.Session)) return verifyFailed(r);
-  return reply({ ok: true, again: true, message }, 200, [setCookie(FLOW_COOKIE, packFlow({ email, mode: "otp", session: r.data.Session }), 900)]);
+  return next({ email, mode: "otp", session: r.data.Session }, message);
 }
 
-function startFailed(r) {
-  console.error("sign-in start failed", r.error, r.message);
-  if (r.error === "LimitExceededException" || r.error === "TooManyRequestsException" || r.error === "CodeDeliveryFailureException")
-    return reply({ error: "We can't send more codes right now. Please try again in a little while." }, 429);
-  return reply({ error: "Sign-in isn't working right now. Please tell Coach." }, 502);
-}
 function verifyFailed(r) {
   console.error("sign-in verify failed", r.error, r.message);
   if (r.error === "LimitExceededException" || r.error === "TooManyRequestsException") return reply({ error: "Too many tries. Wait a few minutes, then start again.", restart: true }, 429);

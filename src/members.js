@@ -9,6 +9,8 @@
 // ADMIN_EMAILS (optional, set as a secret in Cloudflare, comma separated) also counts:
 // it is the way back in if the stored list is ever lost.
 
+import { changeFile } from "./store.js";
+
 const KEY = "access/members.json";
 const ADMINS_KEY = "access/admins.json";
 const MAX_ADMINS = 10;
@@ -46,9 +48,7 @@ async function storedAdmins(env) {
 
 export const adminList = async (env) => [...new Set([...(await storedAdmins(env)), ...envAdmins(env)])];
 
-export async function readMembers(env) {
-  if (!env.PHOTOS) return { approved: {} };
-  const obj = await env.PHOTOS.get(KEY);
+async function parse(obj) {
   if (!obj) return { approved: {} };
   try {
     return { approved: (await obj.json()).approved || {} };
@@ -56,6 +56,9 @@ export async function readMembers(env) {
     return { approved: {} };
   }
 }
+export const readMembers = async (env) => (env.PHOTOS ? parse(await env.PHOTOS.get(KEY)) : { approved: {} });
+// Every change to the invite list goes through here, so two changes at the same moment can't undo each other.
+const changeMembers = (env, change) => changeFile(env, KEY, parse, change);
 
 // What this signed-in person may do. type is "coach", "parent", "player", "guest" or "".
 export async function roleOf(env, email) {
@@ -76,21 +79,22 @@ function pruneGuests(approved, admins) {
 // Coach changes: { invite: [emails], remove: [emails], coach: [emails], uncoach: [emails] }
 // A coach can't take themselves off the coach list, so there is always at least one.
 export async function updateMembers(env, by, body) {
-  const m = await readMembers(env);
   const list = (x) => (Array.isArray(x) ? x.map(cleanEmail).filter(Boolean).slice(0, 100) : []);
-  for (const e of list(body.invite)) {
-    if (!m.approved[e] && Object.keys(m.approved).length >= MAX_APPROVED) break;
-    m.approved[e] ||= { by, at: new Date().toISOString() };
-  }
-  for (const e of list(body.remove)) delete m.approved[e];
   const add = list(body.coach), drop = list(body.uncoach).filter((e) => e !== by);
   if (add.length || drop.length) {
     const admins = [...new Set([...(await storedAdmins(env)), ...add])].filter((e) => !drop.includes(e)).slice(0, MAX_ADMINS);
     await env.PHOTOS.put(ADMINS_KEY, JSON.stringify({ admins, updatedBy: by, updatedAt: new Date().toISOString() }), json);
   }
-  pruneGuests(m.approved, await adminList(env));
-  await env.PHOTOS.put(KEY, JSON.stringify(m), json);
-  return m;
+  const coaches = await adminList(env);
+  return changeMembers(env, (m) => {
+    for (const e of list(body.invite)) {
+      if (!m.approved[e] && Object.keys(m.approved).length >= MAX_APPROVED) break;
+      m.approved[e] ||= { by, at: new Date().toISOString() };
+    }
+    for (const e of list(body.remove)) delete m.approved[e];
+    pruneGuests(m.approved, coaches);
+    return { save: m, result: m };
+  });
 }
 
 // Coach saves the whole list at once: [{ email, type }], type being "coach", "parent", "player"
@@ -107,23 +111,25 @@ export async function setPeople(env, by, people, seen) {
     rows.set(email, rows.get(email) === "coach" ? "coach" : type);
   }
   if (rows.size > MAX_APPROVED) return { error: `At most ${MAX_APPROVED} people` };
-  const old = (await readMembers(env)).approved, now = new Date().toISOString();
-  const approved = {};
-  for (const [email, type] of rows) {
-    const o = old[email], entry = { by: (o && o.by) || by, at: (o && o.at) || now };
-    if (type !== "coach") entry.type = type;
-    if (type === "guest" && o && typeOf(o) === "guest" && o.host) entry.host = o.host;
-    approved[email] = entry;
-  }
-  if (Array.isArray(seen)) {
-    const shown = new Set(seen.map(cleanEmail));
-    for (const [email, o] of Object.entries(old)) if (!rows.has(email) && !shown.has(email) && typeOf(o) === "guest" && o.host) approved[email] = o;
-  }
+  const now = new Date().toISOString();
   const admins = [...new Set([by, ...[...rows].filter(([, type]) => type === "coach").map(([e]) => e)])].slice(0, MAX_ADMINS);
-  pruneGuests(approved, [...admins, ...envAdmins(env)]);
-  await env.PHOTOS.put(KEY, JSON.stringify({ approved }), json);
+  const saved = await changeMembers(env, ({ approved: old }) => {
+    const approved = {};
+    for (const [email, type] of rows) {
+      const o = old[email], entry = { by: (o && o.by) || by, at: (o && o.at) || now };
+      if (type !== "coach") entry.type = type;
+      if (type === "guest" && o && typeOf(o) === "guest" && o.host) entry.host = o.host;
+      approved[email] = entry;
+    }
+    if (Array.isArray(seen)) {
+      const shown = new Set(seen.map(cleanEmail));
+      for (const [email, o] of Object.entries(old)) if (!rows.has(email) && !shown.has(email) && typeOf(o) === "guest" && o.host) approved[email] = o;
+    }
+    pruneGuests(approved, [...admins, ...envAdmins(env)]);
+    return { save: { approved }, result: { approved } };
+  });
   await env.PHOTOS.put(ADMINS_KEY, JSON.stringify({ admins, updatedBy: by, updatedAt: now }), json);
-  return { approved };
+  return saved;
 }
 
 // ---- Guests: a parent or a player (or a coach) lets someone look, for example a grandparent ----
@@ -135,43 +141,49 @@ export const listGuests = async (env, host) => guestsOf(await readMembers(env), 
 export async function addGuest(env, host, raw) {
   const email = cleanEmail(raw);
   if (!email) return { error: "That doesn't look like an email address" };
-  const m = await readMembers(env);
-  if (m.approved[email] || (await adminList(env)).includes(email)) return { error: "That address is already on the team's list" };
-  if (guestsOf(m, host).length >= MAX_GUESTS) return { error: `You can have up to ${MAX_GUESTS} guests. Remove one first, or ask Coach.` };
-  if (Object.keys(m.approved).length >= MAX_APPROVED) return { error: "The team's list is full. Ask Coach." };
-  m.approved[email] = { by: host, at: new Date().toISOString(), type: "guest", host };
-  await env.PHOTOS.put(KEY, JSON.stringify(m), json);
-  return { guests: guestsOf(m, host) };
+  return changeMembers(env, async (m) => {
+    const no = (error) => ({ result: { error } }), coaches = await adminList(env);
+    // The host may have been taken off the list, or made a guest, a moment ago.
+    if (!coaches.includes(host) && (!m.approved[host] || typeOf(m.approved[host]) === "guest")) return no("You can't add guests. Ask Coach.");
+    if (m.approved[email] || coaches.includes(email)) return no("That address is already on the team's list");
+    if (guestsOf(m, host).length >= MAX_GUESTS) return no(`You can have up to ${MAX_GUESTS} guests. Remove one first, or ask Coach.`);
+    if (Object.keys(m.approved).length >= MAX_APPROVED) return no("The team's list is full. Ask Coach.");
+    m.approved[email] = { by: host, at: new Date().toISOString(), type: "guest", host };
+    return { save: m, result: { guests: guestsOf(m, host) } };
+  });
 }
 
 // Only the person who invited a guest (or a coach, on the invite list) can remove them.
 export async function removeGuest(env, host, raw) {
-  const email = cleanEmail(raw), m = await readMembers(env), v = email && m.approved[email];
-  if (!v || typeOf(v) !== "guest" || v.host !== host) return { error: "That isn't one of your guests" };
-  delete m.approved[email];
-  await env.PHOTOS.put(KEY, JSON.stringify(m), json);
-  return { guests: guestsOf(m, host) };
+  const email = cleanEmail(raw);
+  return changeMembers(env, (m) => {
+    const v = email && m.approved[email];
+    if (!v || typeOf(v) !== "guest" || v.host !== host) return { result: { error: "That isn't one of your guests" } };
+    delete m.approved[email];
+    return { save: m, result: { guests: guestsOf(m, host) } };
+  });
 }
 
 // Roster changes. A player's new address is invited; one taken off the roster is removed again,
 // but only if the roster is what put it on the list (an address the coach invited by hand stays).
 // Returns { invited: [newly invited], removed: [taken off the list] }.
 export async function syncPlayerEmails(env, by, add, drop) {
-  const m = await readMembers(env), now = new Date().toISOString(), invited = [], removed = [];
-  let error;
-  for (const e of drop) if (m.approved[e] && typeOf(m.approved[e]) === "player") { delete m.approved[e]; removed.push(e); }
-  let changed = false;
-  for (const e of new Set(add)) {
-    // A guest whose address is now a player's becomes a player, so she can edit her page.
-    if (m.approved[e] && typeOf(m.approved[e]) === "guest") { m.approved[e] = { by: m.approved[e].by, at: m.approved[e].at, type: "player" }; changed = true; }
-    if (m.approved[e]) continue;
-    if (Object.keys(m.approved).length >= MAX_APPROVED) { error = `The invite list is full (${MAX_APPROVED} people).`; break; }
-    m.approved[e] = { by, at: now, type: "player" };
-    invited.push(e);
-  }
-  if (removed.length) pruneGuests(m.approved, await adminList(env)); // a player's guests go with her
-  if (changed || invited.length || removed.length) await env.PHOTOS.put(KEY, JSON.stringify(m), json);
-  return { invited, removed, error };
+  return changeMembers(env, async (m) => {
+    const now = new Date().toISOString(), invited = [], removed = [];
+    let error;
+    for (const e of drop) if (m.approved[e] && typeOf(m.approved[e]) === "player") { delete m.approved[e]; removed.push(e); }
+    let changed = false;
+    for (const e of new Set(add)) {
+      // A guest whose address is now a player's becomes a player, so she can edit her page.
+      if (m.approved[e] && typeOf(m.approved[e]) === "guest") { m.approved[e] = { by: m.approved[e].by, at: m.approved[e].at, type: "player" }; changed = true; }
+      if (m.approved[e]) continue;
+      if (Object.keys(m.approved).length >= MAX_APPROVED) { error = `The invite list is full (${MAX_APPROVED} people).`; break; }
+      m.approved[e] = { by, at: now, type: "player" };
+      invited.push(e);
+    }
+    if (removed.length) pruneGuests(m.approved, await adminList(env)); // a player's guests go with her
+    return { save: changed || invited.length || removed.length ? m : undefined, result: { invited, removed, error } };
+  });
 }
 
 export const membersView = async (m, env) => ({

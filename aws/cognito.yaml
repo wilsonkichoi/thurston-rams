@@ -18,10 +18,18 @@ Parameters:
       Optional. Leave empty to send sign-in emails with Cognito's built-in sender (about 50 a day).
       To send through Amazon SES instead, put the "from" address here; AWS emails it a link to confirm,
       and the address must be confirmed before this stack is updated a second time to use it.
+  OpenClient:
+    Type: String
+    Default: "on"
+    AllowedValues: ["on", "off"]
+    Description: >
+      The old app client, which anyone who knows its id can use. Set to "off" only after the site has
+      been switched to the locked one and a sign-in has worked (DEPLOY.md, "Lock sign-up to the site").
 
 Conditions:
   HasSender: !Not [!Equals [!Ref SenderEmail, ""]]
   Codes: !Equals [!Ref EmailCodes, "on"]
+  KeepOpenClient: !Equals [!Ref OpenClient, "on"]
 
 Resources:
   UserPool:
@@ -38,7 +46,8 @@ Resources:
         - Name: email
           Required: true
           Mutable: true
-      # The site signs people up itself, and only if the coach invited their address.
+      # The site signs people up itself, and only if the coach invited their address. Once the open app
+      # client below is gone, nobody else can call sign-up.
       AdminCreateUserConfig:
         AllowAdminCreateUserOnly: false
       AccountRecoverySetting:
@@ -52,8 +61,8 @@ Resources:
           RequireNumbers: true
           RequireUppercase: false
           RequireSymbols: false
-        # Cognito requires PASSWORD in this list. Nobody has a usable password: the site sets a
-        # random throwaway one at sign-up, and the app client below has no password sign-in flow.
+        # Cognito requires PASSWORD in this list, and the site itself uses it. Nobody knows their
+        # password: the site sets a random throwaway one at sign-up and a new one at every sign-in.
         SignInPolicy:
           AllowedFirstAuthFactors: !If [Codes, [PASSWORD, EMAIL_OTP], [PASSWORD]]
       VerificationMessageTemplate:
@@ -67,9 +76,29 @@ Resources:
           From: !Sub "Rams team site <${SenderEmail}>"
         - EmailSendingAccount: COGNITO_DEFAULT
 
-  # The site itself. No client secret; no password sign-in flow.
+  # The site itself. Has a secret that only the site's Worker knows, so Cognito refuses anyone else.
+  ServerClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: rams-site-server
+      UserPoolId: !Ref UserPool
+      GenerateSecret: true
+      ExplicitAuthFlows: [ALLOW_USER_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      # People stay signed in for the season; the site re-checks the invite list on every request.
+      IdTokenValidity: 12
+      AccessTokenValidity: 12
+      RefreshTokenValidity: 180
+      TokenValidityUnits:
+        IdToken: hours
+        AccessToken: hours
+        RefreshToken: days
+
+  # The first version of the client, without a secret. Goes away when OpenClient is set to "off".
   Client:
     Type: AWS::Cognito::UserPoolClient
+    Condition: KeepOpenClient
     Properties:
       ClientName: rams-site
       UserPoolId: !Ref UserPool
@@ -90,6 +119,10 @@ Outputs:
   UserPoolId:
     Description: Goes in wrangler.jsonc as COGNITO_POOL_ID
     Value: !Ref UserPool
+  ServerClientId:
+    Description: Goes in Cloudflare as the Worker secret COGNITO_SERVER_CLIENT_ID
+    Value: !Ref ServerClient
   ClientId:
-    Description: Goes in wrangler.jsonc as COGNITO_CLIENT_ID
+    Condition: KeepOpenClient
+    Description: The open client, in wrangler.jsonc as COGNITO_CLIENT_ID
     Value: !Ref Client

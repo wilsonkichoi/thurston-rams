@@ -52,7 +52,7 @@ flowchart LR
 | Team helper | Chatbot that answers from the schedule, a rules digest and team notes | `src/chat.js`, `src/rules.js`, Workers AI |
 | Roster | Names and grades, plus an optional email address per player for her own sign-in (sent to coaches only). Edited by the coach on the site. Only sent to signed-in, invited members. | R2 `team/roster.json` |
 | Game | Rams Drive, a flag football game on the league's field and rules. Runs in the browser and is public: visitors play with made-up names; signed-in, invited members, guests too, get the roster's players and save their results. The leaderboard is on the home page: with names for signed-in members, numbers only for everyone else. A signed-in person may type a first and last name for their own row. | `public/play.html`, `public/game/`, `src/game.js`, `src/names.js`, scores in R2 `game/scores.json`, typed names in R2 `access/names.json` |
-| Deploy | Every push to `main` publishes the site | `.github/workflows/deploy.yml` |
+| Deploy | Every push to `main` publishes the site. The Cloudflare token is in a GitHub environment only `main` may use. | `.github/workflows/deploy.yml` |
 | Tests | Run on every pull request and on every push to `main`. The deploy does not wait for them, so check they passed on the pull request before merging. | `.github/workflows/test.yml`, `test/` |
 
 ## Signing in
@@ -64,10 +64,9 @@ sequenceDiagram
   participant S as Storage (R2)
   participant C as Cognito
   P->>W: email address
+  W-->>P: "if you're on the list, a code is on its way" (the same for everyone)
   W->>S: is this address on the invite list?
-  alt not invited
-    W-->>P: "if you're on the list, a code is on its way" (no email sent)
-  else invited
+  opt invited
     W->>C: send a code (sign-up code the first time, recovery code after)
     C-->>P: email with a 6-digit code
     P->>W: the code
@@ -79,7 +78,7 @@ sequenceDiagram
 
 Cognito proves who owns an email address. The invite list decides who gets in. Nobody ever chooses or types a password.
 
-One case differs. Cognito insists that every account has a password, so the site gives each one a random throwaway that nobody sees. Sign-up at Cognito is open, so a stranger could start an account for an invited address and choose that password themselves. When the Worker finds an account that was started but never finished, it therefore asks for two codes and keeps the address on hold in between:
+One case differs. Cognito insists that every account has a password, so the site gives each one a random throwaway that nobody sees. Until sign-up is locked to the site (see `DEPLOY.md`), anyone can call it at Cognito, so a stranger could start an account for an invited address and choose that password themselves. When the Worker finds an account that was started but never finished, it therefore asks for two codes and keeps the address on hold in between:
 
 ```mermaid
 sequenceDiagram
