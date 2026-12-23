@@ -100,10 +100,10 @@ aside p{margin:0 0 12px;color:var(--mute);font-size:14px}
   <div class="where">
     <div><b>Public pages</b><code>public/</code>: the home page, its script, the schedule and the game. No player names in here. The lettering is loaded from Google Fonts; nothing about the team goes there.</div>
     <div><b>Worker</b><code>src/index.js</code> routes every request. <code>src/auth.js</code> sign-in, <code>src/members.js</code> invite list, <code>src/team.js</code> roster, <code>src/chat.js</code> team helper, <code>src/game.js</code> leaderboard.</div>
-    <div><b>Private storage (R2)</b>Photos, the roster and player bios, the invite list, the helper's team notes and the game's scores. No public address.</div>
+    <div><b>Private storage (R2)</b>Photos, the roster and player bios, the invite list, the helper's team notes, the game's scores and the names people chose for the leaderboard. No public address.</div>
     <div><b>Sign-in (Cognito)</b><code>aws/cognito.yaml</code> creates the user pool. It proves who owns an email address; the invite list decides who gets in, and as what: coach, parent, player or guest.</div>
     <div><b>Team helper (Workers AI)</b>A language model that answers from the schedule, a rules digest and the team notes. It never sees the roster.</div>
-    <div><b>Game (Rams Drive)</b><code>public/play.html</code> and <code>public/game/</code>. It runs in the browser and anyone can play, with made-up names. Signed-in team members play with the real squad. The leaderboard shows names to them only.</div>
+    <div><b>Game (Rams Drive)</b><code>public/play.html</code> and <code>public/game/</code>. It runs in the browser and anyone can play, with made-up names. Everyone who is signed in, guests too, plays with the real squad and is on the leaderboard. The leaderboard shows names to signed-in people only.</div>
     <div><b>Deploy</b>Every push to <code>main</code> runs <code>.github/workflows/deploy.yml</code>, which publishes the Worker and the pages. <code>test.yml</code> runs the tests on every pull request.</div>
   </div>
 </main>
@@ -185,12 +185,12 @@ const FLOWS=[
     [F('w-r2','still invited?'),'It checks the invite list, then reads the roster from private storage.',['worker','r2']],
     [F('p-w','the squad',-1),'Only now do the real players\' names reach the game. Their abilities are dealt by chance in the browser for each game and are never stored.',['worker','person']],
   ]},
-  {id:'board',name:'Leaderboard',note:'Names for signed-in team members. Numbers only for everyone else.',steps:[
-    [F('p-w','final score'),'A signed-in team member finishes a game and the browser sends the result.',['person','worker']],
-    [F('w-r2','add to totals'),'The Worker checks it is a result a real game can produce, takes at most one a minute per person, and adds it to that person\'s totals. A guest\'s result is not saved.',['worker','r2']],
+  {id:'board',name:'Leaderboard',note:'Names for people who are signed in. Numbers only for everyone else.',steps:[
+    [F('p-w','final score'),'Someone who is signed in finishes a game and the browser sends the result.',['person','worker']],
+    [F('w-r2','add to totals'),'The Worker checks it is a result a real game can produce, takes at most one a minute per person, and adds it to that person\'s totals. A guest\'s games count too. Only a visitor who is not signed in saves nothing.',['worker','r2']],
     [F('p-w','show the board'),'Later, someone opens the home page, which asks for the leaderboard.',['person','worker']],
     [F('w-r2','read totals'),'The Worker reads the totals. No names are stored with them.',['worker','r2']],
-    [F('p-w','numbers only',-1),'A visitor gets wins, points and touchdowns, and every row reads "Rams player". For a signed-in team member the Worker adds names, worked out on the spot from the roster and the invite list.',['worker','person']],
+    [F('p-w','numbers only',-1),'A visitor gets wins, points and touchdowns, and every row reads "Rams player". For someone who is signed in, the Worker adds names on the spot: the name a person typed for themselves, or a player\'s name on the roster, or the first part of their email address.',['worker','person']],
   ]},
   {id:'deploy',name:'Publish a change',note:'How an edit to the site goes live.',steps:[
     [F('repo-act','push to main'),'A change is merged into the main branch on GitHub. The tests have already run on its pull request.',['repo','actions']],

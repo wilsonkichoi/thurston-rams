@@ -110,7 +110,7 @@ When asked to update the diagram, compare each flow with the code it describes:
 | Open Squad or Photos | `src/index.js`, `src/auth.js` (token check), `src/members.js` |
 | Ask the helper, Teach the helper | `src/chat.js`, rate limits in `wrangler.jsonc` |
 | Play Rams Drive | `public/play.js`, `start()` in `public/game/main.js`, `/api/players` in `src/index.js` |
-| Leaderboard | `src/game.js`, `/api/game` and `/api/board` in `src/index.js`, `loadBoard` in `public/app.js` |
+| Leaderboard | `src/game.js`, `src/names.js`, `/api/game` and `/api/board` in `src/index.js`, `loadBoard` in `public/app.js` |
 | Publish a change | `.github/workflows/deploy.yml` |
 
 The diagram simplifies on purpose. Keep these simplifications unless asked otherwise:
