@@ -15,15 +15,14 @@
 import { readMembers, adminList } from "./members.js";
 import { readRoster } from "./team.js";
 import { readNames, displayName } from "./names.js";
+import { changeFile } from "./store.js";
 
 const KEY = "game/scores.json";
 const MIN_GAP = 60 * 1000; // a whole game takes longer than this
 const TOP = 25;
-const json = { httpMetadata: { contentType: "application/json" } };
 const noStore = { headers: { "cache-control": "no-store" } };
 
-async function read(env) {
-  const obj = await env.PHOTOS.get(KEY);
+async function parse(obj) {
   if (!obj) return {};
   try {
     const p = (await obj.json()).players;
@@ -31,6 +30,17 @@ async function read(env) {
   } catch {
     return {};
   }
+}
+
+const read = async (env) => parse(await env.PHOTOS.get(KEY));
+
+// After an invite list change: forget the results of people who are no longer on the list.
+export async function dropScores(env, allowed) {
+  await changeFile(env, KEY, parse, (players) => {
+    const gone = Object.keys(players).filter((e) => !allowed.has(e));
+    for (const e of gone) delete players[e];
+    return { save: gone.length ? { players } : undefined };
+  });
 }
 
 // One finished game: { us, them, comp, att, yds, td, int, pulls, sacks, picks }.
@@ -75,18 +85,20 @@ async function view(env, email, players) {
 
 // GET: the board. POST: add one finished game to your own totals.
 export async function handleGame(request, env, { email }) {
-  const players = await read(env);
-  if (request.method === "GET") return Response.json(await view(env, email, players), noStore);
+  if (request.method === "GET") return Response.json(await view(env, email, await read(env)), noStore);
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
   const r = checkResult(await request.json().catch(() => null));
   if (!r) return new Response("That doesn't look like a finished game", { status: 400 });
-  const now = Date.now(), was = players[email] || { g: 0, w: 0, l: 0, t: 0, pf: 0, pa: 0, comp: 0, att: 0, yds: 0, td: 0, int: 0, pulls: 0, sacks: 0, picks: 0 };
-  if (was.last && now - Date.parse(was.last) < MIN_GAP) return new Response("That was fast. A result is saved at most once a minute.", { status: 429 });
-  const add = (k, v) => (was[k] = (was[k] || 0) + v);
-  add("g", 1); add(r.us > r.them ? "w" : r.us < r.them ? "l" : "t", 1); add("pf", r.us); add("pa", r.them);
-  for (const k of ["comp", "att", "yds", "td", "int", "pulls", "sacks", "picks"]) add(k, r[k]);
-  was.last = new Date(now).toISOString();
-  players[email] = was;
-  await env.PHOTOS.put(KEY, JSON.stringify({ players }), json);
+  const players = await changeFile(env, KEY, parse, (players) => {
+    const now = Date.now(), was = players[email] || { g: 0, w: 0, l: 0, t: 0, pf: 0, pa: 0, comp: 0, att: 0, yds: 0, td: 0, int: 0, pulls: 0, sacks: 0, picks: 0 };
+    if (was.last && now - Date.parse(was.last) < MIN_GAP) return { result: null };
+    const add = (k, v) => (was[k] = (was[k] || 0) + v);
+    add("g", 1); add(r.us > r.them ? "w" : r.us < r.them ? "l" : "t", 1); add("pf", r.us); add("pa", r.them);
+    for (const k of ["comp", "att", "yds", "td", "int", "pulls", "sacks", "picks"]) add(k, r[k]);
+    was.last = new Date(now).toISOString();
+    players[email] = was;
+    return { save: { players }, result: players };
+  });
+  if (!players) return new Response("That was fast. A result is saved at most once a minute.", { status: 429 });
   return Response.json({ ...(await view(env, email, players)), saved: true }, noStore);
 }

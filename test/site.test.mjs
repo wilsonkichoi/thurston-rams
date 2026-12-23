@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import worker from "../src/index.js";
 import { parseReply, buildSystemPrompt, buildKnowledge } from "../src/chat.js";
-import { SITE, CFG, sharedCognito, fakeAI, makeEnv, browser, direct, SAMPLE_ROSTER } from "./helpers.mjs";
+import { cleanJpeg } from "../src/images.js";
+import { SITE, CFG, LOCKED, JPEG, sharedCognito, fakeAI, makeEnv, browser, direct, SAMPLE_ROSTER } from "./helpers.mjs";
 import "./game.test.mjs"; // the flag football game's tests run with these
 
 let cognito;
@@ -92,21 +93,107 @@ test("returning sign-in also uses a 6-digit code, and a wrong code can be retrie
   assert.equal((await (await b.call("/api/me")).json()).admin, true);
   // The old code can't be used again from another browser.
   const b2 = browser(worker, env);
-  b2.jar.set("__Host-rams_flow", Buffer.from(JSON.stringify({ email: "coach@example.com", mode: "reset" })).toString("base64url"));
+  await b2.json("/auth/start", { email: "coach@example.com" });
   assert.equal((await b2.json("/auth/verify", { code })).status, 400);
 });
 
-test("if 6-digit codes are unavailable, sign-in falls back to Cognito's 8-digit code", async () => {
+test("if 6-digit codes are refused, no code is sent, and the answer doesn't give the address away", async () => {
   const env = makeEnv();
   await browser(worker, env).signIn(cognito, "coach@example.com");
+  const sent = cognito.sent.length;
   cognito.noRecovery = true;
   try {
-    const b = browser(worker, env);
-    await b.json("/auth/start", { email: "coach@example.com" });
-    const code = b.lastCode(cognito, "coach@example.com");
-    assert.match(code, /^\d{8}$/);
-    assert.equal((await (await b.json("/auth/verify", { code })).json()).signedIn, true);
+    // Not even an 8-digit one: it would open an account whose password may be a stranger's.
+    const b = browser(worker, env), other = browser(worker, env);
+    const r = await b.json("/auth/start", { email: "coach@example.com" }), r2 = await other.json("/auth/start", { email: "stranger@example.com" });
+    assert.equal(cognito.sent.length, sent);
+    assert.deepEqual([r.status, await r.json()], [r2.status, await r2.json()]);
+    const w = await b.json("/auth/verify", { code: "123456" }), w2 = await other.json("/auth/verify", { code: "123456" });
+    assert.deepEqual([w.status, await w.json()], [w2.status, await w2.json()]);
   } finally { cognito.noRecovery = false; }
+});
+
+test("nobody can tell from the sign-in whether an address is invited", async () => {
+  const env = makeEnv();
+  const ask = async (email) => {
+    // As on Cloudflare: the answer goes out first, the work comes after.
+    const later = [], ctx = { waitUntil: (p) => later.push(p) };
+    const post = (path, body, cookie = "") => worker.fetch(new Request(SITE + path, { method: "POST", headers: { origin: SITE, "content-type": "application/json", cookie }, body: JSON.stringify(body) }), env, ctx);
+    const calls = cognito.calls.length;
+    const start = await post("/auth/start", { email });
+    assert.equal(cognito.calls.length, calls, "answered before Cognito was asked anything");
+    await Promise.all(later);
+    const [set] = start.headers.getSetCookie(), cookie = set.split(";")[0];
+    const began = Date.now(), wrong = await post("/auth/verify", { code: "000000" }, cookie);
+    assert.ok(Date.now() - began >= 1400, "a wrong code takes the same time for everyone");
+    const show = async (r) => [r.status, await r.json(), r.headers.getSetCookie().map((c) => c.replace(/=[\w-]{43};/, "=RANDOM;"))];
+    return { cookie, seen: [await show(start), await show(wrong)] };
+  };
+  const [invited, stranger] = [await ask("coach@example.com"), await ask("stranger@example.com")];
+  assert.deepEqual(invited.seen, stranger.seen);
+  assert.match(invited.seen[0][2][0], /=RANDOM;/, "the cookie is only a random number");
+  // Only the invited address has anything stored, and old sign-ins are swept up.
+  const flows = () => [...env.PHOTOS.store.keys()].filter((k) => k.startsWith("access/flows/"));
+  assert.equal(flows().length, 1);
+  env.PHOTOS.store.get(flows()[0]).uploaded = new Date(Date.now() - 16 * 60 * 1000);
+  const b = browser(worker, env);
+  await b.json("/auth/start", { email: "coach@example.com" });
+  assert.equal(flows().length, 1, "the unfinished one is gone, the new one is there");
+  await b.json("/auth/verify", { code: b.lastCode(cognito, "coach@example.com") });
+  assert.equal(flows().length, 0, "a finished sign-in leaves nothing behind");
+});
+
+test("codes are limited per address, the same way for invited and other addresses", async () => {
+  const env = makeEnv(), DAY = 24 * 60 * 60 * 1000;
+  const ask = async (email) => { const r = await browser(worker, env).json("/auth/start", { email }); return [r.status, await r.json()]; };
+  const rewind = (ms) => { for (const [k, v] of env.PHOTOS.store) if (k.startsWith("access/asks/")) env.PHOTOS.put(k, JSON.stringify(JSON.parse(v.body).map((t) => t - ms))); };
+  const both = async (status, why) => {
+    const a = await ask("coach@example.com"), b = await ask("stranger@example.com");
+    assert.deepEqual(a, b, why);
+    assert.equal(a[0], status, why);
+  };
+  const before = cognito.sent.length;
+  for (let i = 0; i < 5; i++) await both(200, `code ${i + 1}`);
+  await both(429, "at most 5 an hour");
+  rewind(61 * 60 * 1000);
+  for (let i = 0; i < 5; i++) await both(200, `code ${i + 6}`);
+  rewind(61 * 60 * 1000);
+  await both(429, "at most 10 a day");
+  assert.equal(cognito.sent.length - before, 10);
+  assert.doesNotMatch([...env.PHOTOS.store.keys()].join(" "), /stranger/, "a typed address isn't stored");
+  rewind(DAY);
+  await both(200, "and the next day it works again");
+});
+
+test("with the locked app client, only the site can use Cognito and sign-in works as before", async () => {
+  const env = makeEnv({ ...LOCKED, ADMIN_EMAILS: "locked@example.com" }), email = "locked@example.com";
+  const before = makeEnv({ ADMIN_EMAILS: email });
+  const old = browser(worker, before);
+  await old.signIn(cognito, email); // someone who signed in while the open client was in use
+  cognito.openClient = false; // the owner has removed it
+  try {
+    assert.equal((await direct("SignUp", { Username: "junk@example.com", Password: "Stranger-password-1" })).ok, false);
+    assert.equal((await direct("SignUp", { Username: "junk@example.com", Password: "Stranger-password-1", ClientId: LOCKED.COGNITO_SERVER_CLIENT_ID })).ok, false);
+    // A returning person, a new person, a half-finished sign-up, a renewed session, sign-out.
+    const b = browser(worker, env);
+    assert.equal((await (await b.signIn(cognito, email)).json()).signedIn, true);
+    assert.equal((await b.json("/api/members", { invite: ["new.parent@example.com", "half@example.com"] })).status, 200);
+    assert.equal((await (await browser(worker, env).signIn(cognito, "new.parent@example.com")).json()).signedIn, true);
+    await browser(worker, env).json("/auth/start", { email: "half@example.com" });
+    assert.equal((await (await browser(worker, env).signIn(cognito, "half@example.com")).json()).signedIn, true);
+    b.jar.set("__Host-rams_id", await cognito.sign({ email, aud: LOCKED.COGNITO_SERVER_CLIENT_ID, exp: Math.floor(Date.now() / 1000) - 5 }));
+    assert.equal((await (await b.call("/api/me")).json()).admin, true, "renewed");
+    const rt = b.jar.get("__Host-rams_rt");
+    await b.json("/auth/logout", {});
+    assert.ok(!cognito.refresh.has(rt), "refresh token revoked");
+    // A session from the open client no longer counts: everyone signs in once more.
+    const stale = browser(worker, env);
+    stale.jar.set("__Host-rams_id", old.jar.get("__Host-rams_id"));
+    assert.equal((await (await stale.call("/api/me")).json()).signedIn, false);
+  } finally { cognito.openClient = true; }
+  // Only one of the two settings is not enough to switch over.
+  const half = browser(worker, makeEnv({ COGNITO_SERVER_CLIENT_ID: LOCKED.COGNITO_SERVER_CLIENT_ID }));
+  assert.equal((await (await half.signIn(cognito, "coach@example.com")).json()).signedIn, true);
 });
 
 test("if signing in with the recovery code's password is refused, one more code finishes it", async () => {
@@ -197,7 +284,7 @@ test("an address on hold can't be opened with Cognito's 8-digit fallback code", 
     const r = await b.json("/auth/verify", { code: b.lastCode(cognito, email) });
     assert.equal(r.status, 429);
     const r2 = await browser(worker, env).json("/auth/start", { email });
-    assert.equal(r2.status, 429);
+    assert.equal(r2.status, 200, "the same answer as for anyone");
     assert.ok(!cognito.sent.some((m) => m.to === email && m.kind === "otp"));
   } finally { cognito.noRecovery = false; }
   // Once recovery codes work again, the person gets in with one.
@@ -577,7 +664,6 @@ test("coach saves the invite list as rows: coach ticks and linked players", asyn
 
 // ---- User types: coach, parent, player, guest ----
 const JSONH = { "content-type": "application/json" };
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
 const savePeople = (b, people, seen) => b.call("/api/members", { method: "PUT", headers: JSONH, body: JSON.stringify({ people, seen }) });
 const addPhoto = (b) => b.call("/api/photos", { method: "POST", headers: { "content-type": "image/jpeg" }, body: JPEG });
 const guestCall = (b, method, email) => b.call("/api/guests", { method, headers: JSONH, body: JSON.stringify({ email }) });
@@ -731,4 +817,109 @@ test("a parent's guests leave with the parent; a guest added while the coach's p
   // A guest the coach adds has no host and stays whoever else leaves.
   await savePeople(coach, [{ email: "team.photographer@example.com", type: "guest" }], []);
   assert.deepEqual(await invited(), ["team.photographer@example.com"]);
+});
+
+test("two changes to the invite list at the same moment: a removed person stays removed, a new guest is kept", async () => {
+  const env = makeEnv();
+  const coach = browser(worker, env), mum = browser(worker, env), dad = browser(worker, env);
+  await coach.signIn(cognito, "coach@example.com");
+  const both = [{ email: "mum@example.com", type: "parent" }, { email: "dad@example.com", type: "parent" }];
+  await savePeople(coach, both);
+  await mum.signIn(cognito, "mum@example.com");
+  await dad.signIn(cognito, "dad@example.com");
+  // Hold a guest invitation right after it has read the list, until the coach has saved.
+  const during = async (invite, save) => {
+    const P = env.PHOTOS, get = P.get;
+    let release, reached, reads = 0;
+    const saved = new Promise((r) => (release = r)), waiting = new Promise((r) => (reached = r));
+    P.get = async (k) => {
+      const o = await get.call(P, k);
+      // The first read of the list is the sign-in check, the second belongs to the change itself.
+      if (k === "access/members.json" && ++reads === 2) { reached(); await saved; }
+      return o;
+    };
+    const inviting = invite();
+    await waiting;
+    P.get = get;
+    await save();
+    release();
+    return inviting;
+  };
+  const list = () => Object.keys(JSON.parse(env.PHOTOS.dump("access/members.json")).approved).sort();
+  const r = await during(() => guestCall(mum, "POST", "gran@example.com"), () => savePeople(coach, [both[0]], ["mum@example.com", "dad@example.com"]));
+  assert.equal(r.status, 200);
+  assert.ok(!list().includes("dad@example.com"), "still removed");
+  assert.ok(list().includes("gran@example.com"), "and the guest is there");
+  assert.equal((await dad.call("/api/players")).status, 403);
+  // The parent herself is removed while she is adding a guest: neither gets in.
+  const r2 = await during(() => guestCall(mum, "POST", "nana@example.com"), () => savePeople(coach, [], ["mum@example.com", "gran@example.com"]));
+  assert.equal(r2.status, 400);
+  assert.ok(!list().includes("mum@example.com") && !list().includes("nana@example.com"));
+});
+
+test("a photo is stored without the place, time or notes hidden in it, and only as JPEG", async () => {
+  const env = makeEnv();
+  const b = browser(worker, env);
+  await b.signIn(cognito, "coach@example.com");
+  const { key } = await (await addPhoto(b)).json();
+  await b.call("/api/players/sam-sample/photo", { method: "PUT", headers: { "content-type": "image/jpeg" }, body: JPEG });
+  for (const k of [key, "players/sam-sample.jpg"]) {
+    const kept = Buffer.from(env.PHOTOS.store.get(k).body);
+    assert.doesNotMatch(kept.toString("latin1"), /GPS|comment|Exif/);
+    assert.match(kept.toString("latin1"), /JFIF/);
+    assert.deepEqual([...kept.subarray(-9)], [10, 0xff, 0, 11, 0xff, 0xd0, 12, 0xff, 0xd9], "the picture itself is untouched");
+  }
+  for (const [type, body] of [["image/png", JPEG], ["image/jpeg", "not a photo"], ["image/jpeg", JPEG.subarray(0, 30)], ["image/jpeg", new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0])]])
+    assert.equal((await b.call("/api/photos", { method: "POST", headers: { "content-type": type }, body })).status, 400);
+  assert.equal(cleanJpeg(new Uint8Array([0xff, 0xd8, 0xff, 0xd9])), null, "no picture in it");
+});
+
+test("taking someone off the list also forgets their game results, however they leave", async () => {
+  const env = makeEnv();
+  const coach = browser(worker, env), mum = browser(worker, env);
+  await coach.signIn(cognito, "coach@example.com");
+  await savePeople(coach, [{ email: "mum@example.com", type: "parent" }, { email: "dad@example.com", type: "parent" }]);
+  await mum.signIn(cognito, "mum@example.com");
+  await guestCall(mum, "POST", "gran@example.com");
+  const roster = (email) => coach.call("/api/roster", { method: "PUT", headers: JSONH, body: JSON.stringify({ players: [{ ...SAMPLE_ROSTER[0], email }, SAMPLE_ROSTER[1]] }) });
+  await roster("sam@example.com");
+  const everyone = ["coach", "dad", "gran", "mum", "sam"].map((n) => n + "@example.com");
+  await env.PHOTOS.put("game/scores.json", JSON.stringify({ players: Object.fromEntries(everyone.map((e) => [e, { g: 1, w: 1, pf: 6, pa: 0 }])) }));
+  const left = () => Object.keys(JSON.parse(env.PHOTOS.dump("game/scores.json")).players).sort().map((e) => e.split("@")[0]);
+  await guestCall(mum, "DELETE", "gran@example.com");
+  assert.deepEqual(left(), ["coach", "dad", "mum", "sam"], "a guest removed by the host");
+  await roster("");
+  assert.deepEqual(left(), ["coach", "dad", "mum"], "a player's address taken off the roster");
+  await savePeople(coach, [{ email: "mum@example.com", type: "parent" }], ["mum@example.com", "dad@example.com"]);
+  assert.deepEqual(left(), ["coach", "mum"], "removed on the invite list");
+});
+
+test("a coach's page left open can't bring back someone removed since", async () => {
+  const env = makeEnv();
+  const coach = browser(worker, env);
+  await coach.signIn(cognito, "coach@example.com");
+  const list = async () => { const d = await (await coach.call("/api/members")).json(); return { invited: d.invited.map((x) => x.email), coaches: d.coaches }; };
+  const row = (n, type = "parent") => ({ email: `${n}@example.com`, type, players: n === "dad" ? ["sam-sample"] : [] });
+  const open = [row("coach", "coach"), row("helper", "coach"), row("mum"), row("dad")], shown = open.map((p) => p.email);
+  await savePeople(coach, open);
+  await savePeople(coach, [open[0], open[2]], shown); // on another device: helper and dad are removed
+  const d = await (await savePeople(coach, [...open, row("new")], shown)).json(); // the old page is saved
+  assert.deepEqual(d.stale, ["helper@example.com", "dad@example.com"]);
+  assert.deepEqual(await list(), { invited: ["coach@example.com", "mum@example.com", "new@example.com"], coaches: ["coach@example.com"] });
+  assert.deepEqual(JSON.parse(env.PHOTOS.dump("players/sam-sample.json") || "{}").editors || [], []);
+  // Adding someone on purpose, from a page that shows the list as it is, works.
+  await savePeople(coach, [open[0], open[2], row("dad")], ["coach@example.com", "mum@example.com", "new@example.com"]);
+  assert.ok((await list()).invited.includes("dad@example.com"));
+
+  // The same through the roster's email column.
+  const roster = async (email, was, last = "Zzsample") => (await coach.call("/api/roster", { method: "PUT", headers: JSONH, body: JSON.stringify({ players: [{ ...SAMPLE_ROSTER[0], last, email, was }, { ...SAMPLE_ROSTER[1], email: "", was: "" }] }) })).json();
+  await roster("sam@example.com", "");
+  assert.ok((await list()).invited.includes("sam@example.com"));
+  await savePeople(coach, [open[0], open[2]], (await list()).invited); // taken off the invite list, so off the roster too
+  const r = await roster("sam@example.com", "sam@example.com", "Renamed"); // the old page is saved
+  assert.deepEqual([r.roster[0].last, r.roster[0].email, r.invited], ["Renamed", undefined, []]);
+  assert.ok(!(await list()).invited.includes("sam@example.com"));
+  // An address typed in or taken out on purpose still counts.
+  assert.deepEqual((await roster("sam@example.com", "")).invited, ["sam@example.com"]);
+  assert.deepEqual((await roster("", "sam@example.com")).uninvited, ["sam@example.com"]);
 });

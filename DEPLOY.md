@@ -8,7 +8,7 @@ What is public and what isn't:
 ## Cloudflare (already done)
 
 1. **API token.** Cloudflare > My Profile > API Tokens > Create Token > template **Edit Cloudflare Workers**. Account resources: only your account.
-2. **GitHub secrets.** Repo > Settings > Secrets and variables > Actions: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Every push to `main` deploys. The workflow creates the Worker and the photo bucket.
+2. **Where GitHub keeps the token.** Repo > Settings > Environments > `cloudflare-deploy`, with "Deployment branches and tags" set to **Selected branches and tags** and only `main` in the list. Its environment secrets are `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Do not keep copies under Secrets and variables > Actions: a workflow on any branch could read those. Every push to `main` deploys. The workflow creates the Worker and the photo bucket.
 3. **Address.** `https://thurston-rams.42init.workers.dev` (or a custom domain later, see the end).
 
 ## Sign-in with Amazon Cognito (once)
@@ -20,6 +20,18 @@ People sign in on the site itself: email address, then a one-time code sent by e
 3. Open the stack's **Outputs** tab and copy the two values into `wrangler.jsonc`: `UserPoolId` goes in `COGNITO_POOL_ID`, `ClientId` in `COGNITO_CLIENT_ID`. Neither is a secret. Commit and push.
 4. Cloudflare Access must be off for the Worker (Workers & Pages > `thurston-rams` > Settings > Domains & Routes), or the public hits the old wall.
 5. **Test** in a private window: the schedule and the game load without signing in; Squad and Photos show "Team families only"; **Sign in** with your coach address, type the code from the email, and everything opens, plus the **Coach** section (Roster and Invite list) at the bottom of the page.
+
+### Lock sign-up to the site
+
+The first app client has no secret, so anyone who knows its id can call Cognito with it. The template also makes a second one with a secret that only the Worker knows. To switch to it, in this order:
+
+1. **AWS.** CloudFormation (region `us-east-1`) > stack `thurston-rams-login` > **Update** > **Replace existing template** > upload the current `aws/cognito.yaml`. Leave `OpenClient` on **on** and the other parameters as they are. The preview should only show `ServerClient` being added; if it says `UserPool` will be replaced, stop, because that would delete every account. Submit. Nothing changes for anyone yet.
+2. Copy `ServerClientId` from the stack's **Outputs** tab. Then open Cognito > User pools > `thurston-rams` > **App clients** > `rams-site-server` and show the **Client secret**.
+3. **Cloudflare.** Workers & Pages > `thurston-rams` > Settings > Variables and Secrets > **Add**. Add two entries of type **Secret** and deploy them together: `COGNITO_SERVER_CLIENT_ID` and `COGNITO_SERVER_CLIENT_SECRET`. Everyone, you included, is signed out once and signs in again with a code.
+4. **Test.** Sign in on the site. If it doesn't work, delete the two secrets in Cloudflare: the site goes back to the first client at once.
+5. **AWS again**, once a sign-in has worked: update the stack with **Use existing template** and set `OpenClient` to **off**. That deletes the first client. Until this step, the open door is still there.
+
+The client secret goes nowhere but Cloudflare: not in the repo, an issue or a chat.
 
 ## Inviting families (day to day)
 
@@ -37,7 +49,7 @@ Signed in as coach, open **Coach** in the menu and go to **Invite list**. Each p
 
 People stay signed in for 180 days on a device.
 
-How it works underneath: the code is always 6 digits. The first time an address signs in, the site creates its Cognito account (with a random throwaway password nobody sees, because Cognito insists on one) and Cognito emails a 6-digit confirmation code. For later sign-ins the site asks Cognito for its 6-digit account-recovery code; typing it proves the person owns the address, and the site swaps in a new throwaway password and signs in with it. Cognito's own sign-in code (always 8 digits) is only a fallback if recovery codes are unavailable, for example after many requests in one hour.
+How it works underneath: the code is always 6 digits. The first time an address signs in, the site creates its Cognito account (with a random throwaway password nobody sees, because Cognito insists on one) and Cognito emails a 6-digit confirmation code. For later sign-ins the site asks Cognito for its 6-digit account-recovery code; typing it proves the person owns the address, and the site swaps in a new throwaway password and signs in with it. If Cognito refuses to send a code, for example after many requests in one hour, the site does not say so, because that would tell a stranger that the address is on the list. The message asks the person to try again in an hour or tell you; the reason is in the Worker's logs. Cognito's own 8-digit sign-in code is used only to finish a sign-in whose 6-digit code was already right.
 
 One case takes two codes. If someone asks for their first code and doesn't type it within 15 minutes, their account is left half made. When they come back, the site sends a fresh confirmation code and then one recovery code. The second code is there because anyone can start a sign-up for an address directly at Cognito and so choose the account's hidden password; the recovery code replaces that password, and until it has been typed the site accepts no session for that address. If a person reports "I never get a code", look for their address in the Cognito console under Users and delete it; they can then start again.
 
@@ -59,13 +71,14 @@ Sign-in emails come from Cognito's built-in sender (`no-reply@verificationemail.
 - The game has three levels, Easy, Normal and Hard, chosen on its start screen. Every level counts the same on the leaderboard.
 - The leaderboard is on the home page. Signed-in people see names. Everyone else sees the same rows as numbers only, each shown as "Rams player".
 - The name on a row: under the board, "Add your name" lets each signed-in person type a first and last name for themselves (both optional). Without one, a player with her own email on the roster is shown by her roster name, and anyone else by the part of their email address before the @. So signed-in people see the start of each other's email addresses until a name is typed.
-- There is nothing to set up or look after. The scores are one file in the private bucket (`game/scores.json`), kept per sign-in address with no names in it. To clear the board, delete that file in the Cloudflare dashboard (R2 > `rams-photos`). The typed names are a second file (`access/names.json`); a person's name goes when you take them off the Invite list.
+- There is nothing to set up or look after. The scores are one file in the private bucket (`game/scores.json`), kept per sign-in address with no names in it. To clear the board, delete that file in the Cloudflare dashboard (R2 > `rams-photos`). The typed names are a second file (`access/names.json`); a person's name and results are deleted when they come off the Invite list, and don't come back if you invite them again.
 
 ## Security notes
 
 - The Worker runs first on every request and sets the security headers (CSP and friends). The only thing a page loads from outside the site is its fonts, from Google Fonts.
 - Nothing private is in `./public`. The roster, the coach list, the invite list, bios and photos all live in the private R2 bucket (`rams-photos`, no public URL).
-- Sign-in goes through the Worker to Cognito's API (email code only). The ID token is verified on every request (signature against the user pool's keys, issuer, audience, expiry, verified email) and kept in `HttpOnly; Secure; SameSite=Lax` cookies. There is no client secret and no session secret to leak.
+- Sign-in goes through the Worker to Cognito's API (email code only). The ID token is verified on every request (signature against the user pool's keys, issuer, audience, expiry, verified email) and kept in `HttpOnly; Secure; SameSite=Lax` cookies. The one secret is the app client's (see "Lock sign-up to the site"), kept in Cloudflare only.
+- Asking for a code looks the same for every address, invited or not: the same answer, a cookie that is only a random number, and the same time. What a sign-in under way stands for is in the bucket (`access/flows/`), for 15 minutes.
 - Asking for a code gives the same answer whether or not the address is invited, and is limited to 5 requests a minute.
 - An account the site finds half signed-up is kept shut until its password has been replaced with one only the site ever knew (`access/holds/` in the bucket), so signing an invited address up directly at Cognito gets a stranger nothing.
 - If the two `COGNITO_*` values are empty or wrong, nobody is signed in and the private parts stay closed.

@@ -28,6 +28,9 @@
   // Sign-in (Amazon Cognito). The two values are outputs of the CloudFormation stack
   // (aws/cognito.yaml, see DEPLOY.md). Neither is a secret. If they are empty,
   // nobody can sign in, so the Squad and Photos stay closed.
+  // The app client with a secret is NOT set here: its id and secret are the Worker secrets
+  // COGNITO_SERVER_CLIENT_ID and COGNITO_SERVER_CLIENT_SECRET (Cloudflare dashboard). When both are
+  // set, the site uses them instead of COGNITO_CLIENT_ID.
   "vars": {
     "COGNITO_POOL_ID": "us-east-1_oqNP7MFEN",
     "COGNITO_CLIENT_ID": "1dqsofblk09qoqrp9iqco096fg",

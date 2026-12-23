@@ -9,7 +9,7 @@ Team site for the Rams (Girls 6th–8th grade, Winter Flag 2027). The schedule a
 - `public/` – the public site (`index.html`, `app.js`, `schedule.js` with practices and game days). No player names in here.
 - `public/play.html`, `public/game/` – Rams Drive, a pixel-art flag football game on the league's field and rules, with music and sound. Anyone can play with made-up players; signed-in team members, guests too, play with the squad and get on the leaderboard (`src/game.js`), which the home page also shows, without names for visitors
 - `src/index.js` – Worker: routes, security headers, photos and player pages for members
-- `src/auth.js` – Cognito sign-in; `src/members.js` – the coach's invite list; `src/names.js` – the name a signed-in person typed for the leaderboard
+- `src/auth.js` – Cognito sign-in; `src/members.js` – the coach's invite list; `src/names.js` – the name a signed-in person typed for the leaderboard; `src/store.js` – safe changes when two people save at once; `src/images.js` – takes the place and time out of uploaded photos
 - `src/chat.js` – team helper and its notes; `src/rules.js` – rules digest; `src/team.js` – roster storage (the roster itself lives in Cloudflare storage and is edited on the site)
 - `aws/cognito.yaml` – CloudFormation template for the Cognito user pool
 - `wrangler.jsonc` – Cloudflare setup (Worker, address, photo bucket, AI, Cognito values)

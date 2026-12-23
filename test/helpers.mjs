@@ -1,15 +1,18 @@
 // Test doubles: in-memory R2, static assets from ./public, a fake Cognito and a fake AI model.
 import { readFile } from "node:fs/promises";
-import { webcrypto as crypto } from "node:crypto";
+import { webcrypto as crypto, createHmac } from "node:crypto";
 
 export const SITE = "https://rams.test";
 export const CFG = { COGNITO_POOL_ID: "us-west-2_TestPool1", COGNITO_CLIENT_ID: "client123abc" };
+// The app client only the Worker can use (see DEPLOY.md, "Lock sign-up to the site").
+export const LOCKED = { COGNITO_SERVER_CLIENT_ID: "server456def", COGNITO_SERVER_CLIENT_SECRET: "made-up-client-secret" };
 const API = "https://cognito-idp.us-west-2.amazonaws.com";
 const ISSUER = `${API}/${CFG.COGNITO_POOL_ID}`;
 
 export function memoryBucket() {
   const store = new Map();
-  const wrap = (key, v) => ({ key, uploaded: v.uploaded, customMetadata: v.customMetadata, httpEtag: '"e"', body: v.body,
+  let version = 0;
+  const wrap = (key, v) => ({ key, uploaded: v.uploaded, customMetadata: v.customMetadata, etag: v.etag, httpEtag: `"${v.etag}"`, body: v.body,
     json: async () => JSON.parse(typeof v.body === "string" ? v.body : new TextDecoder().decode(v.body)),
     text: async () => (typeof v.body === "string" ? v.body : new TextDecoder().decode(v.body)),
     writeHttpMetadata: (h) => v.httpMetadata?.contentType && h.set("content-type", v.httpMetadata.contentType) });
@@ -18,7 +21,12 @@ export function memoryBucket() {
     dump(key) { const v = store.get(key); return v && (typeof v.body === "string" ? v.body : new TextDecoder().decode(v.body)); },
     async get(key) { const v = store.get(key); return v ? wrap(key, v) : null; },
     async head(key) { const v = store.get(key); return v ? wrap(key, v) : null; },
-    async put(key, body, opt = {}) { store.set(key, { body, uploaded: new Date(), ...opt }); },
+    // Like R2: with onlyIf.etagMatches, nothing is written and null comes back if the file has changed since.
+    async put(key, body, { onlyIf, ...opt } = {}) {
+      if (onlyIf && store.get(key)?.etag !== onlyIf.etagMatches) return null;
+      store.set(key, { body, uploaded: new Date(), ...opt, etag: "v" + ++version });
+      return wrap(key, store.get(key));
+    },
     async delete(keys) { for (const k of [].concat(keys)) store.delete(k); },
     async list({ prefix }) { return { truncated: false, objects: [...store].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => wrap(k, v)) }; },
   };
@@ -44,12 +52,13 @@ export async function fakeCognito() {
     return `${body}.${b64(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(body)))}`;
   };
   // users: email -> { confirmed, code (sign-up code), password }. otps: session -> { email, code }.
-  const state = { users: new Map(), otps: new Map(), refresh: new Map(), sent: [], calls: [], sign, pair, sessionOnConfirm: true, down: false };
+  const state = { users: new Map(), otps: new Map(), refresh: new Map(), sent: [], calls: [], sign, pair, sessionOnConfirm: true, down: false, openClient: true };
   const err = (type, status = 400) => new Response(JSON.stringify({ __type: type, message: type }), { status });
   const digits = (n) => String(Math.floor(Math.random() * 10 ** n)).padStart(n, "0");
   // A refreshed ID token keeps the time the session began (auth_time), as Cognito's does.
   const began = new Map();
-  const tokens = async (email) => { const rt = "rt-" + crypto.randomUUID(), at = Math.floor(Date.now() / 1000); state.refresh.set(rt, email); began.set(rt, at); return { AuthenticationResult: { IdToken: await sign({ email, auth_time: at }), AccessToken: "at:" + email, RefreshToken: rt } }; };
+  let aud = CFG.COGNITO_CLIENT_ID; // the app client of the call being answered
+  const tokens = async (email) => { const rt = "rt-" + crypto.randomUUID(), at = Math.floor(Date.now() / 1000); state.refresh.set(rt, email); began.set(rt, at); return { AuthenticationResult: { IdToken: await sign({ email, aud, auth_time: at }), AccessToken: "at:" + email, RefreshToken: rt } }; };
   const actions = {
     async SignUp(b) {
       if (state.users.has(b.Username)) return err("UsernameExistsException");
@@ -92,6 +101,10 @@ export async function fakeCognito() {
       state.otps.set(session, { email, code }); state.sent.push({ to: email, code, kind: "otp" });
       return Response.json({ ChallengeName: "EMAIL_OTP", Session: session });
     },
+    async GetTokensFromRefreshToken(b) {
+      const email = state.refresh.get(b.RefreshToken);
+      return email ? Response.json({ AuthenticationResult: { IdToken: await sign({ email, aud, auth_time: began.get(b.RefreshToken) }), AccessToken: "at:" + email } }) : err("NotAuthorizedException");
+    },
     async RespondToAuthChallenge(b) {
       const o = state.otps.get(b.Session);
       if (!o || o.email !== b.ChallengeResponses.USERNAME) return err("NotAuthorizedException");
@@ -130,7 +143,14 @@ export async function fakeCognito() {
       const body = JSON.parse(init.body);
       state.calls.push(action);
       if (state.down) return new Response("{}", { status: 500 });
-      if (body.ClientId !== CFG.COGNITO_CLIENT_ID) return err("ResourceNotFoundException");
+      if (body.ClientId === LOCKED.COGNITO_SERVER_CLIENT_ID) {
+        // An app client with a secret: every call has to prove it knows the secret.
+        const at = body.AuthParameters || body.ChallengeResponses, user = at ? at.USERNAME : body.Username;
+        const hash = createHmac("sha256", LOCKED.COGNITO_SERVER_CLIENT_SECRET).update(user + body.ClientId).digest("base64");
+        const plain = ["RevokeToken", "GetTokensFromRefreshToken"].includes(action);
+        if (action !== "GlobalSignOut" && (plain ? body.ClientSecret !== LOCKED.COGNITO_SERVER_CLIENT_SECRET : (at ? at.SECRET_HASH : body.SecretHash) !== hash)) return err("NotAuthorizedException");
+      } else if (body.ClientId !== CFG.COGNITO_CLIENT_ID || !state.openClient) return err("ResourceNotFoundException");
+      aud = body.ClientId;
       if (!actions[action]) return err("UnknownOperationException");
       return actions[action](body);
     }
@@ -150,6 +170,11 @@ export const direct = async (action, body) => {
 };
 
 export const fakeAI = (reply) => ({ calls: [], async run(model, input) { this.calls.push({ model, input }); if (reply instanceof Error) throw reply; return { response: typeof reply === "function" ? reply(input) : reply }; } });
+
+// A small but whole JPEG with a place hidden in it, the way a phone writes one.
+const seg = (m, data) => [0xff, m, (data.length + 2) >> 8, (data.length + 2) & 255, ...data];
+export const JPEG = new Uint8Array([0xff, 0xd8, ...seg(0xe0, Buffer.from("JFIF\0")), ...seg(0xe1, Buffer.from("Exif\0\0GPS-33.5427")), ...seg(0xfe, Buffer.from("a comment")),
+  ...seg(0xdb, [1, 2, 3]), ...seg(0xda, [9]), 10, 0xff, 0x00, 11, 0xff, 0xd0, 12, 0xff, 0xd9, ...Buffer.from("trailing GPS")]);
 
 // Made-up players. Real names never go in the repo.
 export const SAMPLE_ROSTER = [

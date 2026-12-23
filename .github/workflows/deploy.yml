@@ -12,6 +12,9 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # The Cloudflare token belongs in this environment, which only the main branch may use, so a
+    # workflow on any other branch cannot read it. See DEPLOY.md, "Cloudflare".
+    environment: cloudflare-deploy
     permissions:
       contents: read
     steps:

@@ -17,7 +17,7 @@ Live at `https://thurston-rams.42init.workers.dev`.
 ## Hard rules
 
 1. **No kids' names or other family details in anything public.** That means nothing in `public/`, no docs, no code comments, no commit messages, no PR text, no test fixtures, no screenshots. The same goes for email addresses of coaches and families. The roster, the coach list and the invite list live in Cloudflare storage, not in the code, and are only sent to signed-in people who are allowed to see them. Use made-up names and `example.com` addresses in examples and tests.
-2. **No secrets in the repo.** There are none today and the site needs none (see "Why it is built this way"). The only tokens are the ones the GitHub workflows use, and they live in GitHub's secrets. The Cognito pool id and client id in `wrangler.jsonc` are not secrets.
+2. **No secrets in the repo.** The Cognito app client's secret lives in Cloudflare (Worker secrets), and the tokens the GitHub workflows use live in GitHub environments that only `main` may use. The Cognito pool id and client id in `wrangler.jsonc` are not secrets.
 3. **No passwords for users, ever, including the coach.** Sign-in is email address plus a 6-digit emailed code. The owner rejected the Cognito hosted sign-in page, password sign-up, and 8-digit codes.
 4. **Fail closed.** If sign-in is misconfigured, Squad and Photos stay shut. Do not add a bypass.
 5. **Every push to `main` deploys to the live site.** Work on a branch and open a pull request. Run the tests first.
@@ -40,6 +40,8 @@ Live at `https://thurston-rams.42init.workers.dev`.
 | --- | --- |
 | `src/index.js` | Router, security headers and CSP, same-origin check on writes, photo and player endpoints |
 | `src/auth.js` | Sign-in against the Cognito API, cookies, ID token check |
+| `src/store.js` | Safe changes to a JSON file in the bucket when two people save at once. Use it for every read-change-write of the invite list, the scores and the names |
+| `src/images.js` | Takes the place, time and camera out of an uploaded photo (JPEG only; the page always sends JPEG) |
 | `src/members.js` | Invite list, coach list and roles (`member`, `admin`) |
 | `src/team.js` | Roster storage and the coach's roster edits |
 | `src/chat.js` | Chatbot prompt, reply parsing, team notes |
@@ -70,9 +72,9 @@ Live at `https://thurston-rams.42init.workers.dev`.
 - `/api/players`, `/api/photos`, `/photos/*`: members.
 - `GET /api/board`: public; the game's leaderboard as numbers only (wins, losses, points, touchdowns), no names.
 - `/api/game`: members; the game's leaderboard. `GET` reads it. `POST` adds one finished game (`{ us, them, comp, att, yds, td, int, pulls, sacks, picks }`) to the sender's totals: for every member, guests too, checked for values a real game can produce, and at most one a minute per person.
-- `/api/members`: admin; read the invite list and coach list (`GET`), or save the whole list at once (`PUT` with `people: [{ email, type, players }]` and `seen: [emails]`). `type` is `coach`, `parent`, `player` or `guest`; `players` are the player pages that person may edit (ignored for a guest); `seen` is the list as the coach's page loaded it, so a guest a parent added in the meantime is not dropped by the save. An older `POST` with `{ invite, remove, coach, uncoach }` lists is still in the code; the page no longer uses it.
+- `/api/members`: admin; read the invite list and coach list (`GET`), or save the whole list at once (`PUT` with `people: [{ email, type, players }]` and `seen: [emails]`). `type` is `coach`, `parent`, `player` or `guest`; `players` are the player pages that person may edit (ignored for a guest); `seen` is everyone the coach's page had loaded, coaches included, so that a guest a parent added in the meantime is not dropped by the save, and someone removed in the meantime does not come back (those are answered as `stale`). An older `POST` with `{ invite, remove, coach, uncoach }` lists is still in the code; the page no longer uses it.
 - `/api/guests`: parents, players and coaches; that person's own guests. `GET` lists them, `POST { email }` adds one, `DELETE { email }` removes one. At most 8 per person. Changes take effect at once.
-- `PUT /api/roster`: admin; replace the roster. Removing a player deletes that player's bio and photo. A player's email, if given, is put on the invite list and made an editor of that player's own page.
+- `PUT /api/roster`: admin; replace the roster. Removing a player deletes that player's bio and photo. Each row's `was` is the email address the page had loaded; an address the coach didn't touch stays as it is stored now, so a page left open can't bring one back. A player's email, if given, is put on the invite list and made an editor of that player's own page.
 
 ## Where the data lives
 
@@ -88,7 +90,9 @@ Everything that changes at runtime is in the R2 bucket `rams-photos`, not in git
 | `kb/log.json` | Log of who changed which note |
 | `players/<id>.json`, `players/<id>.<ext>` | Player bio, nickname, jersey number, editors, one photo |
 | `album/<time>-<id>.<ext>` | Shared photo album |
-| `game/scores.json` | The game's leaderboard: running totals per sign-in address (games, wins, losses, ties, points for and against, passing and defense numbers). No names |
+| `game/scores.json` | The game's leaderboard: running totals per sign-in address (games, wins, losses, ties, points for and against, passing and defense numbers). No names. A person's row is deleted when the address comes off the invite list |
+| `access/flows/<random>` | Sign-ins under way, for 15 minutes: the address and Cognito's session. The cookie holds only the random part |
+| `access/asks/<hash>` | When codes were asked for, per address typed (hashed), for a day. At most 5 an hour and 10 a day, counted for every address so that a refusal says nothing about the list |
 | `access/names.json` | The first and last name a person typed for themselves, per sign-in address, for the leaderboard. Optional. Dropped when the address comes off the invite list |
 
 Coaches are the addresses in `access/admins.json`. They are always treated as invited, and a coach cannot remove themselves, so the list never empties through the site. `ADMIN_EMAILS` is an optional Worker secret (comma separated addresses, set in the Cloudflare dashboard, never in `wrangler.jsonc`) whose addresses also count as coaches. It is the way back in if the stored list is ever lost. Cognito holds only the accounts (email addresses), nothing else.
@@ -103,12 +107,12 @@ A guest with a `host` leaves with that host: when the parent or player is remove
 
 The site has its own sign-in dialog. The Worker calls Cognito's public JSON API directly; there is no hosted page and no redirect.
 
-1. `/auth/start` with an email address. If the address is not on the invite list and not an admin, nothing is sent, but the answer looks the same.
+1. `/auth/start` with an email address. If the address is not on the invite list and not an admin, nothing is sent. Nobody may be able to tell the difference: the Worker answers before it looks anything up (the work runs in `ctx.waitUntil`), the cookie is a random number for everyone, and Cognito's refusals are only logged. In `/auth/verify` every wrong code gets the same answer after the same time, until the right code has been typed. Keep it that way when adding an error message.
 2. First time for an address: `SignUp` with a random throwaway password nobody ever sees (Cognito requires one), which emails a 6-digit confirmation code. Then `ConfirmSignUp` and `InitiateAuth` with the returned session.
 3. Later sign-ins: `ForgotPassword` emails a 6-digit recovery code. `ConfirmForgotPassword` sets a new throwaway password, then `InitiateAuth` signs in with it.
-4. Fallback only: Cognito's `EMAIL_OTP` challenge, which is 8 digits, if the recovery path is refused (for example too many requests in an hour).
+4. Fallback only, and only after a right 6-digit code: Cognito's `EMAIL_OTP` challenge, which is 8 digits. `/auth/start` never uses it. When Cognito refuses a recovery code (for example too many requests in an hour) the Worker can't know whether the account is a half signed-up one with a stranger's password, and an 8-digit code would let that password stand.
 5. Tokens go into `__Host-` cookies (`HttpOnly; Secure; SameSite=Lax`). The ID token is verified on every request against the pool's JWKS (signature, issuer, audience, `token_use`, expiry, verified email). The refresh token lasts 180 days.
-6. Holds. Cognito's sign-up is open and the client id is public, so a stranger can start a sign-up for an invited address before its owner's first visit and choose that account's password. The Worker never trusts an account it finds half signed-up: it writes `closed` to `access/holds/<email>`, and while that stands no session for the address is accepted. After the person has typed the confirmation code and then a recovery code (which replaces the password), the hold becomes a time, and only sessions that began at or after it are accepted. `/auth/start` recognises such an account by `ForgotPassword` answering `InvalidParameterException`, and then sends `ResendConfirmationCode`. This is also the path for someone who asked for their first code and did not type it within 15 minutes (the life of the flow cookie). Do not remove the `auth_time` check or let the 8-digit fallback open a hold.
+6. Holds. As long as the open app client exists (see "Lock sign-up to the site" in DEPLOY.md), a stranger can start a sign-up for an invited address before its owner's first visit and choose that account's password. The Worker never trusts an account it finds half signed-up: it writes `closed` to `access/holds/<email>`, and while that stands no session for the address is accepted. After the person has typed the confirmation code and then a recovery code (which replaces the password), the hold becomes a time, and only sessions that began at or after it are accepted. `/auth/start` recognises such an account by `ForgotPassword` answering `InvalidParameterException`, and then sends `ResendConfirmationCode`. This is also the path for someone who asked for their first code and did not type it within 15 minutes (the life of the flow cookie). Do not remove the `auth_time` check or let the 8-digit fallback open a hold.
 
 A valid Cognito account is not enough to see anything. The Worker also checks the invite list on every request, so removing an address takes effect at once.
 
@@ -165,11 +169,12 @@ AI tools working on this repo have had no AWS or Cloudflare credentials, and tha
 
 **AWS console (account owner):**
 - Create or update the CloudFormation stack from `aws/cognito.yaml` (stack `thurston-rams-login`, region `us-east-1`). Any edit to that file does nothing until the owner updates the stack. Keep the `EmailCodes` parameter `on`.
-- If the pool is ever recreated, copy the new `UserPoolId` and `ClientId` outputs into `wrangler.jsonc`. Existing accounts are lost and everyone signs in again as new.
+- If the pool is ever recreated, copy the new `UserPoolId` output (and `ClientId`, if the open client is on) into `wrangler.jsonc`, and put the new `rams-site-server` client's id and secret in Cloudflare. Existing accounts are lost and everyone signs in again as new.
 - Optional: move email sending to Amazon SES (the `SenderEmail` parameter) if Cognito's built-in sender, 50 emails a day for the whole AWS account, becomes too tight.
 
 **Cloudflare dashboard (account owner):**
-- Create or rotate the API token and set the GitHub secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+- Create or rotate the API token and set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the GitHub environment `cloudflare-deploy`, which only `main` may use. Not as repository secrets.
+- Set the Worker secrets `COGNITO_SERVER_CLIENT_ID` and `COGNITO_SERVER_CLIENT_SECRET` (steps in DEPLOY.md, "Lock sign-up to the site").
 - Keep Cloudflare Access off for this Worker. It was the old login wall and would block the public pages.
 - Custom domain, if wanted later (see DEPLOY.md).
 
@@ -190,7 +195,7 @@ AI tools working on this repo have had no AWS or Cloudflare credentials, and tha
 - **Roster and coach list in R2, not in the code.** The repo is meant to be safe to make public, and the coach can change the roster on the site without a deploy.
 - **Invite list in R2, sign-up left open in Cognito.** The Worker decides who gets a code and who gets in, so the coach manages access on the site without touching AWS.
 - **Cognito's built-in email sender.** It works without Amazon SES setup and is enough for one team.
-- **No secrets anywhere.** The app client is public (no client secret), tokens are verified with public keys, and Workers AI needs no API key. Nothing to leak or rotate except the two tokens in GitHub secrets: the Cloudflare deploy token, and the token that publishes the diagram to the Pages repo. The second one cannot touch the site or its data.
+- **As few secrets as possible.** Tokens are verified with public keys, and Workers AI needs no API key. The app client's secret is in Cloudflare only; it keeps strangers from calling Cognito's sign-up themselves. Apart from that there are the two tokens in GitHub environments: the Cloudflare deploy token, and the token that publishes the diagram to the Pages repo. The second one cannot touch the site or its data.
 - **Workers AI instead of a paid model API.** Free daily allowance (about 90 questions a day with the default model), nothing billed when it runs out.
 - **Confirm before saving a note.** The model only proposes; a member's click writes. This keeps a confused or manipulated model from changing the notes.
 - **No framework or dependencies.** The site is small and has to be easy for the next person to pick up.
@@ -199,7 +204,8 @@ AI tools working on this repo have had no AWS or Cloudflare credentials, and tha
 
 - The chatbot has been tested against a fake model only. Real Workers AI answers have not been reviewed by the owner yet.
 - Returning sign-in resets the throwaway password. Whether that ends the same person's sessions on other devices has not been confirmed either way.
-- Anyone who knows the client id can call Cognito's sign-up directly. They cannot get into the site (invite list, holds), but they can create junk accounts and use up the built-in sender's daily emails, which would stop sign-in codes for the day. The cure, if it ever happens, is an app client with a secret (kept as a Worker secret) or AWS WAF on the user pool.
+- Whether the owner has finished "Lock sign-up to the site" (DEPLOY.md) can't be seen from the repo. The code works with either app client. The locked one has been tested against the fake Cognito only.
+- Cognito's built-in sender allows 50 emails a day. Amazon SES (the `SenderEmail` parameter) lifts that limit.
 - Checked against the real pool on 2026-12-19: for a half signed-up account, `ForgotPassword` answers `InvalidParameterException` (that is how `/auth/start` recognises one), and `InitiateAuth` with no challenge named answers `SELECT_CHALLENGE` whatever the account's state, so it cannot be used to tell. The owner then ran the whole unfinished-account sign-in by hand on the live site (fresh code, second code, signed in), and a normal returning sign-in and an uninvited address, all as expected. Not checked on the real service: that a session begun with a stranger's password is refused after the hold opens (covered by the tests against the fake).
 - The game has been played end to end in a phone-sized browser against the fakes, not yet by the owner or a player on a real phone. Its difficulty, on all three levels, is tuned with simulated players (see the whole-game tests), so expect to adjust `LEVELS`, `HUSTLE` and speeds in `engine.js` after real play.
 - Schedule changes are edits to `public/schedule.js` and a deploy. There is no admin screen for the schedule.
